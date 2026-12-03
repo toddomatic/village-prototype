@@ -90,4 +90,22 @@
   V.mix = function (a, b, t) { const c = new T.Color(a).lerp(new T.Color(b), t); return '#' + c.getHexString(); };
 
   V.pick = function (rand, arr) { return arr[Math.floor(rand() * arr.length)]; };
+
+  /** Narrow phones (portrait ≤600px) and short landscape phones. Desktop layout is unchanged outside this query. */
+  V.PHONE_MQ = '(max-width: 600px), (max-height: 500px) and (orientation: landscape)';
+  V.phone = function () { return window.matchMedia(V.PHONE_MQ).matches; };
+  V.watchPhone = function (fn) {
+    const mq = window.matchMedia(V.PHONE_MQ);
+    const go = () => { document.body.classList.toggle('phone', mq.matches); document.body.classList.toggle('landscape-phone', mq.matches && window.matchMedia('(orientation: landscape)').matches); fn && fn(mq.matches); };
+    mq.addEventListener('change', go); window.addEventListener('resize', go); window.addEventListener('orientationchange', go); go();
+    return mq;
+  };
+
+  V.syncScrim = function () {
+    const s = document.getElementById('scrim'); if (!s) return;
+    if (!V.phone()) { s.hidden = true; return; }
+    const vis = (id) => { const e = document.getElementById(id); return e && !e.hidden; };
+    const side = document.getElementById('sidebar');
+    s.hidden = !(vis('layers') || vis('sky') || vis('quests') || vis('help') || vis('info') || document.body.classList.contains('more-open') || (side && side.classList.contains('open')));
+  };
 })();

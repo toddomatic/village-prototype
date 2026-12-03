@@ -134,7 +134,7 @@
       root, tick, state, check, notifyVisit(id) { from = id; if (QC.find((x) => x.id === activeId) && targetOf(QC.find((x) => x.id === activeId))) refreshWaypoint(); },
       photo() { photoUsed = true; progress.store().photo = true; progress.save(); check(false); },
       setShowPath(on) { showPath = !!on; ribbon.visible = showPath; wake(); listeners.forEach((f) => f(state())); },
-      onUpdate(f) { listeners.push(f); }, reset() { from = null; activeId = null; check(true); },
+      onUpdate(f) { listeners.push(f); }, reset() { from = null; activeId = null; photoUsed = false; check(true); },
       targetPoint() { const q = QC.find((x) => x.id === activeId), r = targetOf(q); return r ? r._center : null; },
       animated: () => root.visible,
     };

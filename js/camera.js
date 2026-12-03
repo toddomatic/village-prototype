@@ -149,18 +149,31 @@
       c.position.set(s.x + Math.sin(s.az) * ce * DIST, Math.sin(s.el) * DIST, s.z + Math.cos(s.az) * ce * DIST);
       c.lookAt(s.x, 0, s.z); c.updateMatrixWorld(true);
     }
+    /** Optional lock: two-finger twist never orbits (pinch still zooms). Remembered in localStorage. */
+    setOrbitLock(on) {
+      this.orbitLocked = !!on;
+      try { localStorage.setItem('village.orbitLock', this.orbitLocked ? '1' : '0'); } catch (e) { /* ignore */ }
+      if (this.opts.onOrbitLock) this.opts.onOrbitLock(this.orbitLocked);
+    }
     bind() {
       const el = this.el;
       el.style.touchAction = 'none';
+      try { this.orbitLocked = localStorage.getItem('village.orbitLock') === '1'; } catch (e) { this.orbitLocked = false; }
+      this.lastTap = { t: 0, x: 0, y: 0 };
+      const TWIST_LOCK = 15 * Math.PI / 180; // ~15° of rotation before a twist can win
+      const PINCH_PX = 18, PINCH_RATIO = 0.08; // distance change that locks the gesture as a pinch-zoom
+      const wrap = (da) => { if (da > Math.PI) da -= TAU; else if (da < -Math.PI) da += TAU; return da; };
       el.addEventListener('pointerdown', (e) => {
         el.setPointerCapture(e.pointerId);
         this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (this.pointers.size === 1) {
           this.dragged = false; this.down = { x: e.clientX, y: e.clientY, button: e.button };
-          // right / middle drag, or Shift + left drag, orbits (isometric only); plain left drag pans
+          // right / middle drag, or Shift + left drag, orbits (isometric only); plain left / one-finger drag pans
           this.orbiting = this.mode === 'iso' && (e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey));
+        } else {
+          this.dragged = true; this.orbiting = false;
+          const ps = this.pinchState(); this.pinch0 = ps; this.pinch = Object.assign({}, ps, { gesture: null }); this.pinchGesture = null;
         }
-        else { this.dragged = true; this.orbiting = false; this.pinch = this.pinchState(); }
         this.t.x = this.s.x; this.t.z = this.s.z;
       });
       el.addEventListener('pointermove', (e) => {
@@ -176,23 +189,44 @@
           p.x = e.clientX; p.y = e.clientY;
         } else if (this.pointers.size === 2) {
           p.x = e.clientX; p.y = e.clientY;
-          const ps = this.pinchState();
-          if (this.pinch && this.pinch.d > 0) {
-            if (this.mode === 'iso') { let da = ps.a - this.pinch.a; if (da > Math.PI) da -= TAU; else if (da < -Math.PI) da += TAU; this.orbit(da); } // two-finger twist orbits
-            this.panPx(ps.cx - this.pinch.cx, ps.cy - this.pinch.cy);
-            this.zoomAt(ps.d / this.pinch.d, ps.cx, ps.cy);
+          const ps = this.pinchState(), start = this.pinch0 || this.pinch;
+          if (this.pinch && this.pinch.d > 0 && start) {
+            let g = this.pinch.gesture;
+            if (!g) {
+              const da = Math.abs(wrap(ps.a - start.a)), dDist = Math.abs(ps.d - start.d), dRatio = start.d ? Math.abs(ps.d / start.d - 1) : 0;
+              // Dominant gesture, then lock it for the rest of this two-finger stroke.
+              // Pinch is the default (zoom at the midpoint). Orbit only wins in isometric when the twist
+              // clears ~15° *and* the pinch distance has barely changed — and never when orbit-lock is on.
+              if (this.mode === 'iso' && !this.orbitLocked && da > TWIST_LOCK && dRatio < 0.12 && dDist < Math.max(PINCH_PX * 2, start.d * 0.12)) g = 'orbit';
+              else if (dDist > PINCH_PX || dRatio > PINCH_RATIO) g = 'pinch';
+              this.pinch.gesture = g; this.pinchGesture = g;
+            }
+            if (g === 'orbit') { this.orbit(wrap(ps.a - this.pinch.a)); }
+            else {
+              // pinch, or not yet locked: zoom about the midpoint and pan with it. Never orbit here.
+              this.panPx(ps.cx - this.pinch.cx, ps.cy - this.pinch.cy);
+              this.zoomAt(ps.d / this.pinch.d, ps.cx, ps.cy);
+            }
           }
-          this.pinch = ps;
+          this.pinch = Object.assign({}, ps, { gesture: this.pinch && this.pinch.gesture });
         }
       });
       const up = (e) => {
         const had = this.pointers.has(e.pointerId); this.pointers.delete(e.pointerId);
         if (!had) return;
         if (this.pointers.size === 0) {
-          el.classList.remove('grabbing', 'orbiting'); this.orbiting = false;
-          if (!this.dragged && e.type === 'pointerup' && this.down && this.down.button === 0) this.opts.onClick && this.opts.onClick(e.clientX, e.clientY);
+          el.classList.remove('grabbing', 'orbiting'); this.orbiting = false; this.pinch = this.pinch0 = null; this.pinchGesture = null;
+          if (!this.dragged && e.type === 'pointerup' && this.down && this.down.button === 0) {
+            const now = performance.now(), x = e.clientX, y = e.clientY;
+            if (now - this.lastTap.t < 500 && Math.hypot(x - this.lastTap.x, y - this.lastTap.y) < 36) {
+              this.zoomAt(1.7, x, y); this.lastTap.t = 0; // double-tap zooms in; skip a second click
+            } else {
+              this.lastTap = { t: now, x, y };
+              this.opts.onClick && this.opts.onClick(x, y);
+            }
+          }
           this.down = null;
-        } else if (this.pointers.size === 1) { this.pinch = null; const rest = [...this.pointers.values()][0]; this.down = { x: rest.x, y: rest.y, button: 0 }; }
+        } else if (this.pointers.size === 1) { this.pinch = this.pinch0 = null; this.pinchGesture = null; const rest = [...this.pointers.values()][0]; this.down = { x: rest.x, y: rest.y, button: 0 }; this.dragged = true; }
       };
       el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
       el.addEventListener('wheel', (e) => {

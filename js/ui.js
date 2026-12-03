@@ -50,9 +50,9 @@
     // ---- info panel
     function showInfo(rec) {
       document.querySelectorAll('.item.sel').forEach((e) => e.classList.remove('sel'));
-      if (!rec) { info.hidden = true; return; }
+      if (!rec) { info.hidden = true; V.syncScrim && V.syncScrim(); return; }
       const c = categories[rec.type];
-      info.style.setProperty('--c', c.color); info.hidden = false;
+      info.style.setProperty('--c', c.color); info.hidden = false; V.syncScrim && V.syncScrim();
       $('info-name').textContent = rec.name; setTimeout(() => ui_refresh(), 0);
       $('info-cat').textContent = c.label;
       $('info-scenario').textContent = rec.scenario;
@@ -84,12 +84,25 @@
     $('btn-fast').onclick = () => actions.toggleFast();
     const exp = $('btn-export');
     exp.onclick = async () => { exp.disabled = true; const o = exp.textContent; exp.textContent = 'Exporting…'; try { const n = await actions.exportGLB(); exp.textContent = 'Saved ' + (n / 1048576).toFixed(1) + ' MB'; } catch (e) { console.error(e); exp.textContent = 'Export failed'; } setTimeout(() => { exp.textContent = o; exp.disabled = false; }, 2200); };
-    $('btn-sidebar').onclick = () => { side.classList.toggle('open'); document.body.classList.toggle('side-open', side.classList.contains('open')); setTimeout(() => { actions.resize(); }, 0); };
-    $('btn-help').onclick = () => { $('help').hidden = !$('help').hidden; if (!$('help').hidden && actions.closeLayers) actions.closeLayers(); };
-    $('help-close').onclick = () => { $('help').hidden = true; };
+    $('btn-sidebar').onclick = () => { side.classList.toggle('open'); document.body.classList.toggle('side-open', side.classList.contains('open')); document.body.classList.remove('more-open'); setTimeout(() => { actions.resize(); V.syncScrim && V.syncScrim(); }, 0); };
+    $('btn-help').onclick = () => { $('help').hidden = !$('help').hidden; if (!$('help').hidden && actions.closeLayers) actions.closeLayers(); document.body.classList.remove('more-open'); V.syncScrim && V.syncScrim(); };
+    $('help-close').onclick = () => { $('help').hidden = true; V.syncScrim && V.syncScrim(); };
+    $('btn-orbit').onclick = () => { rig.setOrbitLock(!rig.orbitLocked); setToggle('orbit', rig.orbitLocked); };
+    $('btn-more').onclick = (e) => { e.stopPropagation(); const on = !document.body.classList.contains('more-open'); document.body.classList.toggle('more-open', on); $('btn-more').setAttribute('aria-expanded', String(on)); if (on) { $('help').hidden = true; } V.syncScrim && V.syncScrim(); };
+    $('topbar').querySelector('.controls').addEventListener('click', (e) => { if (e.target.closest('button') && V.phone && V.phone()) { document.body.classList.remove('more-open'); $('btn-more').setAttribute('aria-expanded', 'false'); V.syncScrim && V.syncScrim(); } });
+    setToggle('orbit', !!rig.orbitLocked);
     function setToggle(name, on) { $('btn-' + name).classList.toggle('on', on); $('btn-' + name).setAttribute('aria-pressed', on); }
     function setHoverItem(id) { document.querySelectorAll('.item.hov').forEach((e) => e.classList.remove('hov')); if (id && itemEls[id]) itemEls[id].classList.add('hov'); }
-    function insets() { const open = side.classList.contains('open'); return isMobile() ? { top: 62 } : { top: 64, left: open ? side.offsetWidth + 14 : 0 }; }
+    function insets() {
+      if (V.phone && V.phone()) {
+        const top = $('topbar').getBoundingClientRect().bottom;
+        let bottom = innerHeight - $('dock').getBoundingClientRect().top;
+        const q = $('quest'); if (q && !q.hidden) bottom = Math.max(bottom, innerHeight - q.getBoundingClientRect().top);
+        const map = $('mapbox'); if (document.body.classList.contains('map-open') && map) bottom = Math.max(bottom, innerHeight - map.getBoundingClientRect().top);
+        return { top: Math.round(top + 8), bottom: Math.round(bottom + 8), left: 0, right: 0 };
+      }
+      const open = side.classList.contains('open'); return isMobile() ? { top: 62 } : { top: 64, left: open ? side.offsetWidth + 14 : 0 };
+    }
 
     // ---- keyboard
     window.addEventListener('keydown', (e) => {
@@ -102,8 +115,15 @@
       else if (k === 'l') actions.toggleLabels();
       else if (k === 't') actions.toggleTilt();
       else if (k === 'p') actions.toggleFast();
+      else if (k === 'k') { rig.setOrbitLock(!rig.orbitLocked); setToggle('orbit', rig.orbitLocked); }
       else if (k === 'f') actions.focusSelected();
-      else if (k === 'escape') { if (!$('help').hidden) $('help').hidden = true; else actions.select(null); }
+      else if (k === 'escape') {
+        if (!$('help').hidden) $('help').hidden = true;
+        else if (document.body.classList.contains('more-open') || document.body.classList.contains('stats-open')) { document.body.classList.remove('more-open', 'stats-open'); }
+        else if (actions.closeLayers) { actions.closeLayers(); if (!$('info').hidden) actions.select(null); else actions.select(null); }
+        else actions.select(null);
+        V.syncScrim && V.syncScrim();
+      }
       else if (k === '?' || k === 'h') $('help').hidden = !$('help').hidden;
       else if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'].includes(k)) {
         const step = 90; const dx = k === 'arrowleft' || k === 'a' ? step : k === 'arrowright' || k === 'd' ? -step : 0, dy = k === 'arrowup' || k === 'w' ? step : k === 'arrowdown' || k === 's' ? -step : 0;
@@ -113,7 +133,7 @@
       else return;
       e.preventDefault && 0;
     });
-    if (isMobile()) side.classList.remove('open'); else { side.classList.add('open'); document.body.classList.add('side-open'); }
+    if (isMobile() || (V.phone && V.phone())) { side.classList.remove('open'); document.body.classList.remove('side-open'); } else { side.classList.add('open'); document.body.classList.add('side-open'); }
     function refreshVisited() { document.querySelectorAll('.item').forEach((e) => e.classList.toggle('visited', !!(actions.isVisited && actions.isVisited(e.dataset.id)))); const bd = $('info-badge'); const sid = actions.selected(); if (bd) { const v = sid && actions.isVisited(sid); bd.textContent = v ? '✓ Explored' : ''; bd.hidden = !v; } }
     return { setMode, showInfo, setToggle, setHoverItem, insets, refreshVisited };
   };
