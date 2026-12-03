@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Village Blockout — miniature town prototype</title>
+<link rel="stylesheet" href="styles.css">
+<!-- three.js comes from a CDN via an import map. Local scripts are plain <script> files (not ES modules)
+     because Chrome blocks module imports from file:// — this keeps "double-click index.html" working. -->
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view" aria-label="3D miniature town"></canvas>
+<div id="vignette"></div>
+<div id="labels"></div>
+
+<header id="topbar">
+  <button id="btn-sidebar" class="icon" aria-label="Toggle business list" title="Business list">☰</button>
+  <h1>Village <span>Blockout</span></h1>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Camera mode">
+      <button id="btn-iso" class="on" title="Isometric (V)">Isometric</button>
+      <button id="btn-top" title="Top-down (V)">Top-down</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rotate view">
+      <button id="btn-rotl" title="Rotate left (Q)" aria-label="Rotate left">⟲</button>
+      <button id="btn-rotr" title="Rotate right (E)" aria-label="Rotate right">⟳</button>
+      <button id="btn-home" title="Reset view (R)" aria-label="Reset view">⌂</button>
+    </div>
+    <button id="btn-layers" class="tog" title="Data layers (G, or keys 1–8)" aria-pressed="false">Layers<em hidden></em></button>
+    <button id="btn-labels" class="tog" title="Name labels (L)">Labels</button>
+    <button id="btn-tilt" class="tog" title="Tilt-shift blur (T)">Tilt-shift</button>
+    <button id="btn-fast" class="tog" title="Fast mode: lower resolution for slower GPUs (P)">Fast</button>
+    <button id="btn-export" class="glow" title="Download the layout as .glb for Houdini">Export .glb</button>
+    <button id="btn-help" class="icon" title="Controls (?)" aria-label="Controls">?</button>
+  </div>
+</header>
+
+<aside id="sidebar" class="open">
+  <div class="side-head">
+    <input id="search" type="search" placeholder="Search businesses…" autocomplete="off" aria-label="Search businesses">
+    <div id="count" class="count"></div>
+  </div>
+  <div id="chips" class="chips"></div>
+  <div id="list" class="list"></div>
+</aside>
+
+<section id="info" hidden>
+  <button id="info-close" class="x" aria-label="Close">×</button>
+  <div class="cat"><i></i><span id="info-cat"></span></div>
+  <h2 id="info-name"></h2>
+  <div id="info-badge" class="badge" hidden></div>
+  <div id="info-meta" class="meta"></div>
+  <h3>Town data <small>simulated</small></h3>
+  <div id="info-stats" class="stats"></div>
+  <h3>Training scenario</h3>
+  <p id="info-scenario"></p>
+  <button id="info-focus" class="glow small">Re-focus camera</button>
+</section>
+
+<aside id="layers" hidden aria-label="Data layers"></aside>
+<div id="legend" hidden aria-label="Layer legend"></div>
+
+<div id="statsbar" aria-label="Town statistics">
+  <div class="stat" id="st-pop" title="Residents, from the same simulated data as the layers"><span>Population</span><b>–</b></div>
+  <div class="stat" id="st-happy" title="Average happiness, weighted by residents"><span>Happiness</span><b>–</b><i class="bar"><u></u></i></div>
+  <div class="stat" id="st-budget" title="Town purse and monthly balance"><span>Budget</span><b>–</b><em></em></div>
+  <button class="stat" id="st-time" title="Sky &amp; weather"><span id="st-date">–</span><b id="st-clock">–</b></button>
+  <button class="stat" id="st-xp" title="Exploration progress"><span id="st-level">Newcomer</span><b id="st-explored">0 / 0</b><i class="bar"><u></u></i></button>
+</div>
+
+<div id="quest" hidden>
+  <div class="q-ico">✦</div>
+  <div class="q-body"><b id="q-title"></b><span id="q-text"></span></div>
+  <button id="q-show" class="ghost" title="Fly to the waypoint">Show me</button>
+  <button id="q-path" class="ghost on" title="Show or hide the road path">Path</button>
+</div>
+
+<nav id="dock" aria-label="Town tools">
+  <button id="btn-quests" title="Quests &amp; progress (J)"><i>✦</i><span>Quests</span><em hidden></em></button>
+  <button id="btn-sky" title="Sky &amp; weather (N)"><i>◐</i><span>Sky</span></button>
+  <button id="btn-life" class="on" title="Pause or resume the living town (Space)"><i>❚❚</i><span>Life</span></button>
+  <button id="btn-sound" title="Sound (M)"><i>♪</i><span>Sound</span></button>
+  <button id="btn-photo" title="Photo mode (O)"><i>◉</i><span>Photo</span></button>
+</nav>
+
+<aside id="sky" class="pop" hidden aria-label="Sky and weather"></aside>
+<aside id="quests" class="pop" hidden aria-label="Quests and progress"></aside>
+
+<div id="mapbox">
+  <canvas id="minimap" width="352" height="288" aria-label="Mini-map — click to jump"></canvas>
+  <button id="compass" title="Compass — click to reset the view angle" aria-label="Compass: reset view angle"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><g id="needle"><path d="M20 5 L25 21 L20 18 L15 21 Z" class="n"/><path d="M20 35 L25 21 L20 18 L15 21 Z" class="s"/></g><text x="20" y="13.2" text-anchor="middle" id="compass-n">N</text></svg></button>
+</div>
+<div id="hint" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="photo-chip" hidden><span id="photo-text"></span><button id="photo-save" class="glow small">Save PNG</button><button id="photo-exit" class="ghost">Exit</button></div>
+
+<div id="tip" hidden></div>
+
+<div id="help" hidden>
+  <button id="help-close" class="x" aria-label="Close">×</button>
+  <h2>Controls</h2>
+  <dl>
+    <dt>Drag</dt><dd>Pan (mouse or touch)</dd>
+    <dt>Right-drag · Shift-drag</dt><dd>Orbit freely (isometric only); two-finger twist on touch</dd>
+    <dt>Wheel / pinch</dt><dd>Zoom toward the cursor</dd>
+    <dt>Q / E</dt><dd>Snap-rotate to the next diagonal (isometric)</dd>
+    <dt>G · 1–8</dt><dd>Data layers panel · toggle a layer</dd>
+    <dt>V</dt><dd>Isometric ⇄ Top-down</dd>
+    <dt>Click</dt><dd>Select a building and focus the camera</dd>
+    <dt>F</dt><dd>Re-focus the selected building</dd>
+    <dt>R</dt><dd>Reset view</dd>
+    <dt>L / T</dt><dd>Name labels / Tilt-shift</dd>
+    <dt>P</dt><dd>Fast mode (lower resolution)</dd>
+    <dt>Arrows · WASD</dt><dd>Nudge the camera</dd>
+    <dt>N · Space</dt><dd>Sky &amp; weather panel · pause / resume the living town</dd>
+    <dt>J · M · O</dt><dd>Quests &amp; progress · sound on/off · photo mode</dd>
+    <dt>Esc</dt><dd>Close panel / deselect / leave photo mode</dd>
+  </dl>
+</div>
+
+<div id="loading"><div class="spin"></div><span id="loading-text">Building the village…</span></div>
+
+<script type="module">
+  const text = document.getElementById('loading-text');
+  try {
+    const THREE = await import('three');
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    window.THREE = THREE; window.GLTFExporter = GLTFExporter;
+  } catch (err) {
+    console.error(err);
+    text.textContent = 'Could not load three.js from the CDN. Check your internet connection and reload.';
+    document.querySelector('#loading .spin').style.display = 'none';
+    throw err;
+  }
+  const files = ['layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'town-config', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
+  for (const f of files) {
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false;
+      s.onload = resolve; s.onerror = () => reject(new Error('Failed to load js/' + f + '.js'));
+      document.head.appendChild(s);
+    }).catch((err) => { text.textContent = String(err.message); throw err; });
+  }
+</script>
+</body>
+</html>
