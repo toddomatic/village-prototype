@@ -137,6 +137,7 @@ check('SCORM-style snapshot export', await ev(() => { const s = window.VillageAp
 const hook = await ev(() => new Promise((res) => { window.VillageHooks = { onVisit: (d) => res(d) }; window.VillageApp.select('gym'); setTimeout(() => res(null), 500); }));
 check('VillageHooks.onVisit fires', !!hook && hook.id === 'gym', hook);
 await ev(() => { document.getElementById('sidebar').classList.remove('open'); document.body.classList.remove('side-open'); window.VillageApp.rig.resize(); window.VillageApp.rig.home(true); window.VillageApp.select(null); }); await settle(800);
+await ev(() => { window.VillageApp.env.setHour(13); window.VillageApp.env.setWeather('clear'); });
 await page.click('#btn-quests'); check('quests panel opens', await ev(() => !document.getElementById('quests').hidden && document.querySelectorAll('#quests .qrow').length >= 6));
 await page.click('#quests .pf .ghost'); await page.click('#quests .pf .ghost'); await settle(300);
 check('reset progress (two-step) clears everything', (await ev(() => window.VillageApp.progress.count())) === 0 && (await ev(() => Object.keys(window.VillageApp.progress.store().quests).length)) === 0);
@@ -155,6 +156,115 @@ check('photo quest tracked', await ev(() => !!window.VillageApp.progress.store()
 check('sound is armed (waits for the first click)', (await ev(() => window.VillageApp.sound.status())) === 'armed' || (await ev(() => window.VillageApp.sound.status())) === 'on');
 await page.mouse.click(700, 300); await settle(500); const s1 = await ev(() => window.VillageApp.sound.status()); check('first click starts the ambience', s1 === 'on' || s1 === 'unavailable', s1);
 await page.keyboard.press('m'); await settle(200); check('M toggles mute', (await ev(() => window.VillageApp.sound.status())) === 'muted' || s1 === 'unavailable'); await page.keyboard.press('m');
+
+// ---------------------------------------------------------------- v4: iPhone 14 layout + touch gestures
+{
+  await page.close();
+  const iPhone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1' };
+  const mctx = await browser.newContext(iPhone);
+  const mpage = await mctx.newPage();
+  mpage.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push('mobile ' + m.type() + ': ' + m.text()); });
+  mpage.on('pageerror', (e) => errors.push('mobile pageerror: ' + e.message));
+  await mpage.addInitScript(() => { try { localStorage.setItem('village.hint4', '1'); localStorage.setItem('village.orbitLock', '0'); } catch (e) {} window.__villageNoAutoPause = true; });
+  await mpage.goto('file://' + path.join(ROOT, 'index.html'));
+  await mpage.waitForFunction(() => window.VillageApp && window.VillageApp.frames() >= 1, null, { timeout: 90000 });
+  await mpage.waitForTimeout(1800);
+  const mev = (f, a) => mpage.evaluate(f, a);
+  const msnap = () => mev(() => { const r = window.VillageApp.rig; return { x: r.s.x, z: r.s.z, zoom: r.s.zoom, az: r.s.az, el: r.s.el, mode: r.mode, lock: r.orbitLocked }; });
+  await mev(() => { const h = document.getElementById('hint'); if (h) { h.hidden = true; h.classList.remove('show'); } window.VillageApp.setLife(false); window.VillageApp.overlays.clear(); window.VillageApp.rig.home(true); });
+  check('mobile: phone breakpoint is active', await mev(() => window.Village.phone() && document.body.classList.contains('phone')));
+  check('mobile: version string is 4', await mev(() => window.VILLAGE_VERSION === '4'));
+  const lay = await mev(() => {
+    const issues = [];
+    for (const sel of ['#topbar', '#stats-pill', '#quest', '#dock', '#mapbox', '#btn-more', '#compass']) {
+      const e = document.querySelector(sel); if (!e || e.hidden || getComputedStyle(e).display === 'none') continue;
+      const r = e.getBoundingClientRect();
+      if (r.right > innerWidth + 1.5 || r.left < -1.5 || r.bottom > innerHeight + 1.5) issues.push({ sel, why: 'overflow', r: [r.left, r.top, r.right, r.bottom].map((n) => +n.toFixed(1)) });
+      if (e.scrollWidth > e.clientWidth + 3) issues.push({ sel, why: 'text-overflow', sw: e.scrollWidth, cw: e.clientWidth, text: (e.innerText || '').replace(/\s+/g, ' ').slice(0, 80) });
+    }
+    const body = document.querySelector('#quest .q-body');
+    const qW = body ? body.getBoundingClientRect().width : 0;
+    const map = document.getElementById('mapbox').getBoundingClientRect(), q = document.getElementById('quest').getBoundingClientRect();
+    const overlap = !document.getElementById('quest').hidden && !(map.bottom <= q.top + 2 || map.top >= q.bottom - 2 || map.right <= q.left + 2 || map.left >= q.right - 2);
+    const pill = (document.getElementById('stats-pill').innerText || '').replace(/\s+/g, ' ');
+    return { issues, qW, overlap, pill, statsbarShown: getComputedStyle(document.getElementById('statsbar')).display !== 'none' };
+  });
+  check('mobile: no overflow or run-together labels', lay.issues.length === 0, lay.issues);
+  check('mobile: stats are a compact pill (full bar hidden)', lay.statsbarShown === false && /234/.test(lay.pill) && /61%/.test(lay.pill), lay.pill);
+  check('mobile: quest body is full-width (not one-word-per-line)', lay.qW > 180, { qW: lay.qW });
+  check('mobile: mini-map is collapsed and does not cover the quest', await mev(() => !document.body.classList.contains('map-open')) && !lay.overlap, { overlap: lay.overlap });
+  await mpage.screenshot({ path: path.join(SHOTS, '16-iphone-portrait.png') });
+  // stats expand
+  await mpage.click('#stats-pill'); await mpage.waitForTimeout(300);
+  check('mobile: tapping the pill expands the stats card', await mev(() => document.body.classList.contains('stats-open') && getComputedStyle(document.getElementById('statsbar')).display !== 'none'));
+  await mpage.click('#stats-pill');
+  // more menu + orbit lock live in it
+  await mpage.click('#btn-more'); await mpage.waitForTimeout(200);
+  check('mobile: more menu opens', await mev(() => document.body.classList.contains('more-open')));
+  check('mobile: rotate/home live in the more tray', await mev(() => { const r = document.getElementById('btn-home').getBoundingClientRect(); return r.width > 0 && r.height >= 44; }));
+  await mev(() => { document.body.classList.remove('more-open'); Village.syncScrim(); });
+  // quest dismiss
+  await mpage.click('#q-close'); await mpage.waitForTimeout(200);
+  check('mobile: quest sheet is dismissible', await mev(() => document.getElementById('quest').hidden));
+  // sheets
+  await mpage.click('#btn-sky'); await mpage.waitForTimeout(300);
+  check('mobile: Sky opens as a bottom sheet', await mev(() => !document.getElementById('sky').hidden && document.getElementById('sky').getBoundingClientRect().bottom >= innerHeight - 2));
+  await mev(() => VillageApp.hud.closeAll());
+  // ----- touch gestures via CDP Input.dispatchTouchEvent
+  const cdp = await mctx.newCDPSession(mpage);
+  const touches = async (type, pts) => {
+    const touchPoints = pts.map((p, i) => ({ x: p[0], y: p[1], radiusX: 6, radiusY: 6, force: 0.5, id: i }));
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : touchPoints });
+  };
+  const pinch = async (cx, cy, d0, d1, steps, rotate) => {
+    const pair = (d, ang) => ([[cx + Math.cos(ang) * d / 2, cy + Math.sin(ang) * d / 2], [cx - Math.cos(ang) * d / 2, cy - Math.sin(ang) * d / 2]]);
+    await touches('touchStart', pair(d0, 0));
+    for (let i = 1; i <= steps; i++) { const t = i / steps; await touches('touchMove', pair(d0 + (d1 - d0) * t, rotate * t)); await mpage.waitForTimeout(18); }
+    await touches('touchEnd', []); await mpage.waitForTimeout(180);
+  };
+  const drag = async (x, y, dx, dy, steps) => {
+    await touches('touchStart', [[x, y]]);
+    for (let i = 1; i <= steps; i++) { await touches('touchMove', [[x + dx * i / steps, y + dy * i / steps]]); await mpage.waitForTimeout(16); }
+    await touches('touchEnd', []); await mpage.waitForTimeout(180);
+  };
+  await mev(() => VillageApp.rig.home(true));
+  let a0 = await msnap(); await drag(200, 420, 80, 40, 10); let a1 = await msnap();
+  check('mobile: one-finger drag pans (no orbit)', Math.abs(a1.az - a0.az) < 1e-6 && Math.hypot(a1.x - a0.x, a1.z - a0.z) > 2, { dAz: a1.az - a0.az, d: +Math.hypot(a1.x - a0.x, a1.z - a0.z).toFixed(1) });
+  await mev(() => VillageApp.rig.home(true)); a0 = await msnap(); await pinch(195, 430, 80, 180, 16, 0); a1 = await msnap();
+  check('mobile: pinch zooms about the midpoint, does not orbit', a1.zoom > a0.zoom * 1.15 && Math.abs(a1.az - a0.az) < 0.05, { z0: +a0.zoom.toFixed(3), z1: +a1.zoom.toFixed(3), dAz: +(a1.az - a0.az).toFixed(3) });
+  await mev(() => VillageApp.rig.home(true)); a0 = await msnap(); await pinch(195, 430, 140, 140, 20, 28 * Math.PI / 180); a1 = await msnap();
+  check('mobile: two-finger twist (>15°, stable distance) orbits', Math.abs(a1.az - a0.az) > 0.15 && Math.abs(a1.zoom - a0.zoom) / a0.zoom < 0.08, { dAz: +(a1.az - a0.az).toFixed(3) });
+  await mev(() => { VillageApp.rig.home(true); VillageApp.rig.setOrbitLock(true); }); a0 = await msnap(); await pinch(195, 430, 140, 140, 20, 28 * Math.PI / 180); a1 = await msnap();
+  check('mobile: orbit-lock stops twist from rotating', Math.abs(a1.az - a0.az) < 0.05 && a1.lock === true, { dAz: +(a1.az - a0.az).toFixed(3) });
+  await mev(() => VillageApp.rig.setOrbitLock(false));
+  await mev(() => { VillageApp.rig.home(true); VillageApp.rig.setMode('top'); for (let i = 0; i < 80; i++) VillageApp.rig.update(0.05); VillageApp.rig.apply(); });
+  a0 = await msnap(); await pinch(195, 430, 80, 180, 16, 0); a1 = await msnap(); await pinch(195, 430, 140, 140, 18, 28 * Math.PI / 180); const a2 = await msnap();
+  check('mobile: top-down is pan + pinch-zoom only', a1.zoom > a0.zoom * 1.15 && Math.abs(a2.az - a0.az) < 0.05, { z0: +a0.zoom.toFixed(3), z1: +a1.zoom.toFixed(3) });
+  await mev(() => { VillageApp.rig.setMode('iso'); VillageApp.rig.home(true); VillageApp.select(null); for (let i = 0; i < 80; i++) VillageApp.rig.update(0.05); VillageApp.rig.apply(); });
+  a0 = await msnap();
+  // CDP taps on a quiet corner of the canvas (less likely to hit a building than centre-left)
+  const corner = [360, 220];
+  await touches('touchStart', [corner]); await touches('touchEnd', []); await mpage.waitForTimeout(70);
+  await touches('touchStart', [corner]); await touches('touchEnd', []); await mpage.waitForTimeout(400);
+  a1 = await msnap();
+  check('mobile: double-tap zooms in', a1.zoom > a0.zoom * 1.2, { z0: +a0.zoom.toFixed(3), z1: +a1.zoom.toFixed(3) });
+  // landscape
+  await mpage.setViewportSize({ width: 844, height: 390 });
+  await mev(() => { VillageApp.rig.resize(); VillageApp.wake(); }); await mpage.waitForTimeout(700);
+  const land = await mev(() => {
+    const issues = [];
+    for (const sel of ['#topbar', '#stats-pill', '#quest', '#dock', '#mapbox']) {
+      const e = document.querySelector(sel); if (!e || e.hidden || getComputedStyle(e).display === 'none') continue;
+      const r = e.getBoundingClientRect();
+      if (r.right > innerWidth + 1.5 || r.left < -1.5 || r.bottom > innerHeight + 1.5) issues.push({ sel, r: [r.left, r.top, r.right, r.bottom].map((n) => +n.toFixed(1)) });
+    }
+    return { issues, phone: Village.phone() };
+  });
+  check('mobile landscape: phone layout + no overflow', land.phone && land.issues.length === 0, land);
+  await mpage.screenshot({ path: path.join(SHOTS, '17-iphone-landscape.png') });
+  await mpage.close(); await mctx.close();
+}
 
 if (process.argv.includes('--glb')) {
   const b64 = await ev(async () => { const buf = new Uint8Array(await window.VillageApp.exportGLB()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(s); });

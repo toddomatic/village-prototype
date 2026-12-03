@@ -2,9 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070709">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="village-version" content="4">
 <title>Village Blockout — miniature town prototype</title>
-<link rel="stylesheet" href="styles.css">
+<script>window.VILLAGE_VERSION = "4";</script>
+<link rel="stylesheet" href="styles.css?v=4">
 <!-- three.js comes from a CDN via an import map. Local scripts are plain <script> files (not ES modules)
      because Chrome blocks module imports from file:// — this keeps "double-click index.html" working. -->
 <script type="importmap">
@@ -22,16 +27,17 @@
 <header id="topbar">
   <button id="btn-sidebar" class="icon" aria-label="Toggle business list" title="Business list">☰</button>
   <h1>Village <span>Blockout</span></h1>
+  <div class="seg" role="group" aria-label="Camera mode">
+    <button id="btn-iso" class="on" title="Isometric (V)">Isometric</button>
+    <button id="btn-top" title="Top-down (V)">Top-down</button>
+  </div>
   <div class="controls">
-    <div class="seg" role="group" aria-label="Camera mode">
-      <button id="btn-iso" class="on" title="Isometric (V)">Isometric</button>
-      <button id="btn-top" title="Top-down (V)">Top-down</button>
-    </div>
-    <div class="seg" role="group" aria-label="Rotate view">
+    <div class="seg" role="group" aria-label="Rotate view" id="rotate-seg">
       <button id="btn-rotl" title="Rotate left (Q)" aria-label="Rotate left">⟲</button>
       <button id="btn-rotr" title="Rotate right (E)" aria-label="Rotate right">⟳</button>
       <button id="btn-home" title="Reset view (R)" aria-label="Reset view">⌂</button>
     </div>
+    <button id="btn-orbit" class="tog" title="Orbit lock — two-finger twist will not rotate (K)" aria-pressed="false">Orbit lock</button>
     <button id="btn-layers" class="tog" title="Data layers (G, or keys 1–8)" aria-pressed="false">Layers<em hidden></em></button>
     <button id="btn-labels" class="tog" title="Name labels (L)">Labels</button>
     <button id="btn-tilt" class="tog" title="Tilt-shift blur (T)">Tilt-shift</button>
@@ -39,6 +45,7 @@
     <button id="btn-export" class="glow" title="Download the layout as .glb for Houdini">Export .glb</button>
     <button id="btn-help" class="icon" title="Controls (?)" aria-label="Controls">?</button>
   </div>
+  <button id="btn-more" class="icon" title="More controls" aria-label="More controls" aria-expanded="false">⋯</button>
 </header>
 
 <aside id="sidebar" class="open">
@@ -51,6 +58,7 @@
 </aside>
 
 <section id="info" hidden>
+  <div class="sheet-handle" aria-hidden="true"></div>
   <button id="info-close" class="x" aria-label="Close">×</button>
   <div class="cat"><i></i><span id="info-cat"></span></div>
   <h2 id="info-name"></h2>
@@ -66,6 +74,7 @@
 <aside id="layers" hidden aria-label="Data layers"></aside>
 <div id="legend" hidden aria-label="Layer legend"></div>
 
+<button id="stats-pill" type="button" title="Town statistics — tap to expand" aria-expanded="false"><b id="pill-pop">–</b><span>pop</span><b id="pill-happy">–</b><span>happy</span><b id="pill-clock">–</b><b id="pill-xp">–</b></button>
 <div id="statsbar" aria-label="Town statistics">
   <div class="stat" id="st-pop" title="Residents, from the same simulated data as the layers"><span>Population</span><b>–</b></div>
   <div class="stat" id="st-happy" title="Average happiness, weighted by residents"><span>Happiness</span><b>–</b><i class="bar"><u></u></i></div>
@@ -75,10 +84,14 @@
 </div>
 
 <div id="quest" hidden>
+  <div class="sheet-handle" aria-hidden="true"></div>
   <div class="q-ico">✦</div>
   <div class="q-body"><b id="q-title"></b><span id="q-text"></span></div>
-  <button id="q-show" class="ghost" title="Fly to the waypoint">Show me</button>
-  <button id="q-path" class="ghost on" title="Show or hide the road path">Path</button>
+  <div class="q-actions">
+    <button id="q-show" class="ghost" title="Fly to the waypoint">Show me</button>
+    <button id="q-path" class="ghost on" title="Show or hide the road path">Path</button>
+  </div>
+  <button id="q-close" class="x" aria-label="Dismiss quest" title="Dismiss">×</button>
 </div>
 
 <nav id="dock" aria-label="Town tools">
@@ -93,6 +106,7 @@
 <aside id="quests" class="pop" hidden aria-label="Quests and progress"></aside>
 
 <div id="mapbox">
+  <button id="btn-map" type="button" title="Show mini-map" aria-pressed="false" aria-label="Show mini-map">Map</button>
   <canvas id="minimap" width="352" height="288" aria-label="Mini-map — click to jump"></canvas>
   <button id="compass" title="Compass — click to reset the view angle" aria-label="Compass: reset view angle"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><g id="needle"><path d="M20 5 L25 21 L20 18 L15 21 Z" class="n"/><path d="M20 35 L25 21 L20 18 L15 21 Z" class="s"/></g><text x="20" y="13.2" text-anchor="middle" id="compass-n">N</text></svg></button>
 </div>
@@ -100,14 +114,18 @@
 <div id="toasts" aria-live="polite"></div>
 <div id="photo-chip" hidden><span id="photo-text"></span><button id="photo-save" class="glow small">Save PNG</button><button id="photo-exit" class="ghost">Exit</button></div>
 
+<div id="scrim" hidden></div>
 <div id="tip" hidden></div>
 
 <div id="help" hidden>
+  <div class="sheet-handle" aria-hidden="true"></div>
   <button id="help-close" class="x" aria-label="Close">×</button>
   <h2>Controls</h2>
   <dl>
     <dt>Drag</dt><dd>Pan (mouse or touch)</dd>
-    <dt>Right-drag · Shift-drag</dt><dd>Orbit freely (isometric only); two-finger twist on touch</dd>
+    <dt>Right-drag · Shift-drag</dt><dd>Orbit freely (isometric only)</dd>
+    <dt>Pinch · double-tap</dt><dd>Zoom (centred on the pinch); double-tap zooms in. One-finger drag pans</dd>
+    <dt>Two-finger twist</dt><dd>Orbit, only after a clear ~15° twist (isometric). Turn on Orbit lock to disable</dd>
     <dt>Wheel / pinch</dt><dd>Zoom toward the cursor</dd>
     <dt>Q / E</dt><dd>Snap-rotate to the next diagonal (isometric)</dd>
     <dt>G · 1–8</dt><dd>Data layers panel · toggle a layer</dd>
@@ -138,10 +156,12 @@
     document.querySelector('#loading .spin').style.display = 'none';
     throw err;
   }
+    // Stop iOS Safari from hijacking pinches as page-zoom; canvas/sheets handle their own gestures.
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
   const files = ['layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'town-config', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
   for (const f of files) {
     await new Promise((resolve, reject) => {
-      const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false;
+      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '4'); s.async = false;
       s.onload = resolve; s.onerror = () => reject(new Error('Failed to load js/' + f + '.js'));
       document.head.appendChild(s);
     }).catch((err) => { text.textContent = String(err.message); throw err; });

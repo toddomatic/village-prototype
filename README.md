@@ -1,21 +1,26 @@
-# Village Blockout — miniature town prototype (v3)
+# Village Blockout — miniature town prototype (v4)
 
-An interactive three.js blockout of a fictional, generic small town. It is a working study for a future realistic, modular, miniature 3D town that can be reused in web interactions, videos, games, and eLearning sales / customer-service modules.
+A playable three.js blockout of a fictional, **generic** small town (a rebuild of the old eLearning "village" map with all
+brand names removed). It is a working study for a future realistic, modular, miniature 3D town that can be reused in web
+interactions, videos, games and eLearning sales / customer-service modules.
 
-**Live demo:** [https://toddomatic.github.io/village-prototype/](https://toddomatic.github.io/village-prototype/)
+## Run it
 
-## Run it locally
+Double-click **index.html** in Chrome (it works from `file://`, no server needed). three.js loads from the jsDelivr CDN
+through an import map, so you need an internet connection the first time.
 
-You can also open **index.html** in Chrome (it works from `file://`, no server needed). three.js loads from the jsDelivr CDN through an import map, so you need an internet connection the first time.
-
-> Why plain `<script>` files instead of ES modules? Chrome blocks `import` of local files on `file://`. A tiny inline module in `index.html` loads three.js and then injects the local scripts in order (they share a `window.Village` namespace).
+> Why plain `<script>` files instead of ES modules? Chrome blocks `import` of local files on `file://`. A tiny inline
+> module in index.html loads three.js and then injects the local scripts in order (they share a `window.Village` namespace).
+> If you later serve it over http you can convert them to modules without changing the logic.
 
 ## Controls
 
 | Input | Action |
 |---|---|
 | Drag (mouse or touch) | Pan (clamped to the town) |
-| **Right-drag** or **Shift + left-drag** | **Free orbit** around the vertical axis (isometric only: stays orthographic at the 35.264° iso elevation; two-finger twist on touch) |
+| **Right-drag** or **Shift + left-drag** | **Free orbit** around the vertical axis (isometric only: stays orthographic at the 35.264° iso elevation) |
+| **Pinch** / **double-tap** (touch) | Zoom, centred on the pinch midpoint. Double-tap zooms in. One-finger drag pans |
+| **Two-finger twist** (touch, isometric) | Orbit, only after a clear ~15° twist *and* the pinch distance is barely changing. The dominant gesture locks for the rest of the stroke. *Orbit lock* (K, or in the ⋯ menu) disables twist entirely. Top-down never rotates |
 | Compass (bottom-left, by the mini-map) | Click to snap the view angle back to the default |
 | Wheel / pinch | Zoom toward the cursor (clamped) |
 | **V** or the *Isometric / Top-down* buttons | Switch camera: classic isometric (orthographic, 35.264°) or straight-down (north up) |
@@ -38,67 +43,276 @@ You can also open **index.html** in Chrome (it works from `file://`, no server n
 | **Esc** | Close panel / deselect |
 | **Export .glb** | Download the layout as `village-layout.glb` (guide geometry for Houdini) |
 
-URL hash selects a building on load, e.g. `https://toddomatic.github.io/village-prototype/#hotel`.
-
-## What's in this version
-
-- **Data overlay layers** (G, keys 1–8): power grid, water mains, sewer, population, property value, happiness, traffic, and land use. Layers are stackable and driven by simulated town data in `js/overlay-data.js`.
-- **Free isometric orbit:** right-drag (or Shift + left-drag) rotates around the vertical axis while staying orthographic at the isometric elevation. Top-down is pan and zoom only.
-- **Day / night cycle:** follows the visitor's browser clock by default (*Live*). A slider lets you scrub time; *Live* snaps back to real time. Windows and streetlights glow at dusk.
-- **Weather:** clear, rain, snow (including snow on roofs), or fog.
-- **Living town:** cars on the roads, pedestrians on sidewalks, fountain sparkle, headlights and lamp pools.
-- **Town stats bar:** population, happiness, budget, date/clock, and exploration progress.
-- **Progress and quests:** unvisited buildings light up when first clicked; short missions with waypoints and road-following paths.
-- **Hover cards, mini-map, photo mode, and procedural ambient sound.**
-
-All overlay and economy numbers are generic and fictional, kept in `js/overlay-data.js` and `js/town-config.js` so they can later be tailored to a training module.
+URL hash selects a building on load, e.g. `index.html#hotel`.
 
 ## File map
 
 ```
 index.html          markup + three.js import map + loader that injects js/*.js in order
-styles.css          dark glowing UI
+styles.css          dark glowing UI (creativeitches accents)
 js/layout.js        ALL data: categories, roads, lots, buildings (edit this to change the town)
-js/util.js          seeded RNG, flat-geometry mesher, gable/solid helpers
+js/util.js          seeded RNG (mulberry32), flat-geometry mesher, gable/solid helpers
 js/textures.js      canvas textures: window tiles, signs, awnings, banners + material cache
-js/buildings.js     one builder per building style
-js/world.js         diorama slab, hills, roads, lots, fountain
-js/scatter.js       seeded instanced trees, cars, streetlights
-js/optimize.js      merges the authoring scene into a few dozen static render meshes
-js/overlay-data.js  simulated town data + layer config
-js/town-config.js   stats-bar economy, XP/levels, quests, sky/weather defaults
-js/overlays.js      the 8 data layers
-js/environment.js   time of day, sun, sky, weather, night windows, snow
-js/life.js          instanced cars + walkers, fountain sparkle, rain/snow particles
-js/progress.js      visited/unvisited buildings, XP, levels, localStorage
-js/quests.js        quests with a waypoint and a road-following path
+js/buildings.js     one builder per style: shop, bank, house, apartment, office, hotel, hospital, cityhall, law, church,
+                    gas, garage, gym, daycare, playground, school, chinese, carlotoffice, watertower, construction
+js/world.js         diorama slab, hills, roads (polylines / curves / roundabout), lots, fountain
+js/scatter.js       seeded instanced trees, cars, streetlights (kept off roads and buildings)
+js/optimize.js      merges the authoring scene into a few dozen static render meshes (see Performance architecture)
+js/overlay-data.js  ★ simulated town data + layer config (seeded). `Village.overlayData` — the swap point for real data (setProvider)
+js/town-config.js   ★ stats-bar economy, XP/levels, quests, sky/weather defaults, life counts, sound levels, copy
+js/overlays.js      the 8 data layers: merged/instanced meshes, shaders, legend, panel, labels (lazy-built)
+js/environment.js   time of day (browser clock by default), sun, sky, weather state, fog, night windows + snow via one shader hook
+js/life.js          instanced cars + walkers on the road polylines, fountain sparkle, lamp pools, headlights, rain/snow particles
+js/progress.js      visited/unvisited buildings (markers + lit footprints), XP, levels, localStorage, LMS hooks
+js/quests.js        quests with a glowing waypoint and a road-following dashed path
 js/audio.js         procedural Web Audio ambience (no files)
-js/hud.js           stats bar, quest banner, dock, sky/quests panels, mini-map, photo mode
+js/hud.js           stats bar, quest banner, dock, sky panel, quests panel, mini-map, toasts, photo mode
 js/post.js          optional tilt-shift
-js/camera.js        orthographic rig (iso / top-down, pan, zoom, free orbit + snap presets)
+js/camera.js        orthographic rig (iso / top-down, pan, zoom, free orbit + snap presets, fly-to)
 js/exporter.js      GLTFExporter wrapper that builds a clean guide scene
 js/ui.js            sidebar, info panel, top bar, keyboard
 js/main.js          renderer, lights, picking, render-on-demand loop
-village-layout.glb  pre-exported layout (guide geometry, Y-up, metres)
-tools/              headless verification, perf budget, layout validation, close-ups
+village-layout.glb  pre-exported layout (generated by tools/verify.mjs --glb)
+tools/verify.mjs    headless Chrome end-to-end test, 65 PASS/FAIL checks (+ exports the .glb with --glb)
+tools/perf.mjs      draw calls / triangles / render-time check incl. life, night, weather and all layers; `--budget` fails if the scene outgrows the budget
+tools/closeups.mjs  per-building close-up screenshots for checking a change
+tools/validate-layout.js   node script: bounds / road clearance / overlap check for layout.js
+HANDOFF.md          project brief and next steps for whoever continues this
 ```
+
+## Data structure (js/layout.js)
 
 Units are metres. **+X east, +Z south, +Y up. North is −Z. The roundabout is at (0, 0).**
 
-## Performance notes
+```js
+// BUILDINGS — one record per lot/building
+{ id:'hospital', name:'Riverside General Hospital', type:'medical',  // type = key of CATEGORIES
+  style:'hospital',            // which builder in buildings.js draws it
+  x:-104, z:-90,               // footprint centre
+  w:32, d:20, h:24,            // front width, depth, height (local frame)
+  facing:'S',                  // side the door/sign faces: S(+Z) N(-Z) E(+X) W(-X)
+  wall:'#e9eff3', accent:'#22d3ee',   // wall colour / awning + sign colour
+  sign:'RIVERSIDE GENERAL',    // text on the canvas-texture sign (defaults to the name)
+  scenario:'…' }               // optional; otherwise the category placeholder is used
 
-The authoring scene is merged into a render graph (fewer draw calls), picking uses invisible boxes rather than the visible meshes, shadows are static, and the loop sleeps when the town is at rest. Press **P** for Fast mode on slower GPUs. Tilt-shift is the heaviest effect, so leave it off while moving around.
+// ROADS
+{ id:'main-e', name:'Main St (east)', kind:'line', width:10, points:[[16,0],[122,0]], crosswalks:[9] }
+{ id:'orchard', kind:'line', width:8, curve:true, capEnd:true, points:[…] }   // curve:true = Catmull-Rom smoothing
+{ id:'roundabout', kind:'ring', cx:0, cz:0, r:16, width:9, islandR:11.5 }
+
+// LOTS — flat ground decals: kind 'parking' | 'carlot' | 'plaza' | 'field' (parking lots get bays + parked cars)
+{ id:'lot-hospital', kind:'parking', x:-104, z:-74, w:30, d:10 }
+```
+
+### How to edit the layout
+
+1. Open `js/layout.js`. Move a building by changing `x`/`z`; resize with `w`/`d`/`h`; recolour with `wall`/`accent`.
+2. Add a business with `add(id, name, type, style, x, z, w, d, h, facing, wall, accent, {sign})`. New categories go in
+   `CATEGORIES` (avoid green and red, which the UI reserves for status).
+3. Add a new building *style* by writing `S.mystyle = function (g, rec, rand) {…}` in `js/buildings.js` (local frame: origin at
+   the footprint centre, front = +Z, base at y = 0).
+4. Run `node tools/validate-layout.js` to catch out-of-bounds lots, buildings on roads and overlaps.
+5. Trees, cars and streetlights re-scatter automatically from the seed (`SEED` in `js/scatter.js`) and avoid roads, lots
+   and buildings, so you never place them by hand. Change the seed for a different arrangement.
+
+## Export to Houdini
+
+`Export .glb` (or `village-layout.glb` in this folder) writes a guide scene: `slab`, `hills`, `roads`, `lots`, `fountain`,
+`buildings/<id>` (each with `extras`: id, name, category, style) and `scatter` expanded into individual nodes
+(`tree-round_001`, `cars-body_014`, …). Window tiles are exported as flat colours; sign plates keep their textures.
+Y-up, metres. Import with File → Import → glTF or a glTF SOP/LOP.
+
+## Performance architecture
+
+Keep these rules when adding content; they are what keeps the town smooth when panning and zooming.
+
+1. **Two scene graphs.** `buildBuilding()` / `buildWorld()` / `buildScatter()` build the *authoring* graph (`root` in `main.js`):
+   named nodes, `userData`, many small meshes. It is never rendered; it feeds `Export .glb` and the layout metadata.
+   `V.optimize([root])` (`js/optimize.js`) bakes it into the *render* graph: meshes merged per material, world transforms
+   baked in, colour-only materials turned into one shared vertex-coloured material per roughness/metalness/flat combo,
+   matte materials drawn with `MeshLambertMaterial` (same diffuse light, no GGX specular). Result: ~870 draw calls and ~290
+   materials became ~130 draw calls. Add new props in `buildings.js` / `world.js` as usual; they are merged automatically.
+   Transparent, double-sided, basic-material and instanced objects are not merged (they get render copies).
+2. **Picking uses proxies, not meshes.** `main.js` makes an invisible AABB per main mass of each building (+ its pad) and raycasts
+   only those (~250 boxes, ~0.05 ms), throttled to 32 ms on hover. The highlight uses `rec._bbox`.
+3. **Static shadows.** One directional light, 4096 shadow map rendered once (`autoUpdate = false`, `needsUpdate` at start).
+   If you ever move the sun or a casting object, set `renderer.shadowMap.needsUpdate = true`. Don't add more shadow-casting lights.
+4. **Render on demand.** The rAF loop sleeps at rest (0 frames idle) and wakes on input, fly-to or UI changes (`wake()`).
+5. **Resolution budget.** Pixel ratio is capped at 1.5 and at ~4.2 MP (never below 1). While the camera moves, an adaptive
+   governor lowers the ratio (down to 0.55x) if frames take longer than ~20 ms and restores it as soon as the view is still,
+   so a slow GPU gets smooth motion and the resting image stays crisp. *Fast* mode (P) additionally caps the ratio at 1 and
+   swaps the soft shadow filter for a single hard tap.
+6. **Instancing** for trees / cars / lamps / flowers (`scatter.js`). Trunks are open-ended (caps are never visible).
+7. **Tilt-shift** is off by default; it renders to a 4x MSAA half-float target plus two blur passes and roughly doubles frame cost.
 
 Budget (checked by `node tools/perf.mjs --budget`): ≤ 200 draw calls and ≤ 120k triangles in the default iso view.
+Debug A/B: `index.html?lambert=0` keeps `MeshStandardMaterial` everywhere. `window.VillageApp.perf()` returns live draw calls,
+triangles, programs, pixel ratio and merge stats.
+
+Measured before → after (headless Chrome + SwiftShader, 1280×720, so a CPU rasteriser: counts are exact, milliseconds are only
+good for relative comparison on the same machine): draw calls 871 → 128, scene meshes 660 → 129, materials 292 → 115, triangles
+87.6k → 79.7k, JS render submission ~3.0 → ~0.65 ms per frame. Synchronous render of the iso view ~115 → ~100 ms at pixel ratio 1
+and ~274 → ~176 ms on a 2x display (pixel ratio 2 → 1.5). Frame rate while dragging (scripted pointer moves, software
+rendering): 6.9 → 11.4 fps at 1x, 2.6 → 5.3 fps at 2x. Real-GPU frame times have **not** been measured on this box.
 
 ## Verification (headless)
 
 ```
-npm i playwright-core
-node tools/perf.mjs --budget
-node tools/verify.mjs --glb
+npm i playwright-core         # or let tools/verify.mjs find an existing install (/tmp/pw/node_modules)
+node tools/perf.mjs --budget  # draw calls, triangles, render time, budget check
+node tools/verify.mjs --glb   # file:// load, both camera modes, hover/click, filter, labels, tilt-shift, pan/zoom, idle frames, GLB export
 ```
+Screenshots go to /tmp/village-shots (override with SHOTS=…), not into this folder.
 
-## License
+## Businesses (37 buildings)
 
-Prototype source in this repository is provided for viewing and feedback on the live demo. All rights reserved unless a later license is added.
+| id | name | category | style | (x, z) | faces |
+|---|---|---|---|---|---|
+| `hospital` | Riverside General Hospital | medical | hospital | (-104, -90) | S |
+| `clinic` | Family Medical Clinic | medical | shop | (-58, -88) | S |
+| `pizza` | Slice House Pizza | food | shop | (-12, -88) | S |
+| `gas` | Main St Fuel | auto | gas | (24, -86) | S |
+| `garage` | Main St Garage | auto | garage | (56, -88) | S |
+| `construction` | Maple Commons Construction Site | construction | construction | (104, -86) | S |
+| `cityhall` | City Hall | civic | cityhall | (0, -44) | S |
+| `dental` | Bright Smile Dental | medical | shop | (-65, -40) | S |
+| `credit-union` | Community Credit Union | finance | bank | (-48, -18) | S |
+| `worship` | Hillside House of Worship | civic | church | (-104, -32) | S |
+| `bookstore` | Page & Bean Books + Coffee | retail | shop | (50, -20) | S |
+| `watertower` | Town Water Tower | utility | watertower | (67, -40) | S |
+| `strip-pharmacy` | Town Square Pharmacy | retail | shop | (90.5, -30) | S |
+| `strip-barber` | Sharp Cuts Barber | services | shop | (97.5, -30) | S |
+| `strip-cleaners` | Spin Cycle Dry Cleaners | services | shop | (104.5, -30) | S |
+| `strip-pet` | Pet Pals Supply | retail | shop | (111.5, -30) | S |
+| `strip-wireless` | Signal Wireless | retail | shop | (118.5, -30) | S |
+| `house-w1` | Elm Street House 1 | residential | house | (-97, -12) | S |
+| `house-w2` | Elm Street House 2 | residential | house | (-113, -12) | S |
+| `hotel` | Grand Meridian Hotel | hospitality | hotel | (30, 32) | W |
+| `electronics` | Volt Electronics | retail | shop | (58, 24) | S |
+| `convenience` | Quick Stop Convenience | retail | shop | (58, 46) | S |
+| `gym` | Pulse Fitness Club | fitness | gym | (-24, 34) | S |
+| `daycare` | Little Steps Day Care | education | daycare | (-52, 26) | S |
+| `playground` | Sunny Park Playground | education | playground | (-52, 46) | S |
+| `school` | Lincoln Elementary School | education | school | (-104, 26) | S |
+| `sportsbar` | Final Whistle Sports Bar & Grill | food | shop | (104, 24) | N |
+| `law` | Hartwell & Associates Law Office | services | law | (104, 48) | N |
+| `chinese` | Jade Garden Chinese Restaurant | food | chinese | (-104, 88) | N |
+| `apts-orchard` | Orchard View Apartments | residential | apartment | (-19, 86) | N |
+| `apts-maple` | Maple Court Apartments | residential | apartment | (24, 86) | N |
+| `office` | Summit Office Building | services | office | (56, 86) | N |
+| `usedcars` | Honest Wheels Used Cars | auto | carlotoffice | (104, 92) | N |
+| `house-o1` | Orchard Lane House 1 | residential | house | (-35, 74) | W |
+| `house-o2` | Orchard Lane House 2 | residential | house | (-41, 90) | W |
+| `house-o3` | Orchard Lane House 3 | residential | house | (-68, 76) | E |
+| `house-o4` | Orchard Lane House 4 | residential | house | (-69, 91) | E |
+
+---
+
+# v3 additions
+
+## Data overlay layers (G, keys 1–8)
+
+Eight stackable layers, all **simulated** from `layout.js` with a fixed seed (`SEED` 7351 in `js/overlay-data.js`). Generic, fictional.
+
+| Key | Layer | Look |
+|---|---|---|
+| 1 | Power grid | Poles along the roads, trunk + feeder + service-drop lines, substation with a beam and label (amber) |
+| 2 | Water mains | Ground becomes an x-ray grid; mains offset from the road centre, service pipes, valves, hydrants, plant / pump / tower (cyan) |
+| 3 | Sewer | Same x-ray ground; gravity mains, manholes, treatment plant (violet) |
+| 4 | Population | Density heat map on the ground plus tinted roofs and instanced bars; top-3 labels (magenta ramp) |
+| 5 | Property value | Land-value heat map + roof tint (purple → gold) |
+| 6 | Happiness | Smoothed score field (parks / amenities vs. noise / traffic / industry) + roof tint |
+| 7 | Traffic | Animated additive flow streaks on every road (speed and spacing follow the load), congestion colouring (cool → hot), pulsing hot-spot discs, top-3 labelled — Village Circle and Main St lead; legend entries fly to them |
+| 8 | Land use | Residential / commercial / civic / industrial tints on lots and roofs |
+
+When any layer is on the base town is desaturated and dimmed (one shared uniform, eased), underground layers add the x-ray grid,
+a legend section appears per layer, and layers can be stacked freely. Press **G** (or the *Layers* button) for the panel, **1–8** to toggle.
+
+**One tidy module drives it:** `js/overlay-data.js` → `Village.overlayData` = `{ LAYERS, GROUPS, RAMPS, ZONES, simulate(), setProvider(fn), buildingStats(id) }`.
+`simulate()` returns `{ buildings[id] (residents, workers, trips, power, water, value, happiness…), roads[] (polyline + per-sample load), hotspots[],
+crossings[], power, water, sewer }`. To drive the layers from real content call `Village.overlayData.setProvider((data, layout) => modifiedData)`
+before the app boots (or edit the module): the renderer only reads that structure. Layers are **lazy-built** the first time they're switched on
+(a few draw calls each: field plane, roof-tile mesh, instanced bars/props, one merged ribbon mesh).
+
+## Free orbit in isometric mode
+
+* **Right-drag** (or **middle-drag**, or **Shift + left-drag**) orbits continuously around the vertical axis. The camera stays *orthographic* at the fixed
+  35.264° isometric elevation; the orbit pivots on the ground point under the centre of the free (un-covered) screen area, so the map never swims.
+* On touch: **two-finger twist** orbits while pinch zooms and two-finger drag pans, all at once.
+* **Q / E** (and ⟲ ⟳) are *presets*: they ease to the next 45° diagonal from wherever you are. The **compass** (bottom-left) shows the angle and snaps back to the default on click.
+* **Top-down:** pan + zoom only (north up). Rotation buttons are disabled; right-drag pans. The free isometric angle is remembered and restored when you switch back.
+* Orbit is wired into labels, overlay labels, the hover card and the mini-map footprint, which all follow the camera. First launch shows a one-time hint.
+
+## Living town: sky, weather, life
+
+* **Time of day** (`js/environment.js`) follows the visitor's **browser clock** by default (*Live*). Real-ish solar geometry for `town.latitude`
+  (seasonal swing softened so a winter afternoon is still readable): sunrise/sunset, golden hour, a cool moon light at night. **Sky** panel (N or the clock chip):
+  slider override, *Live* button to return to the real time, and a *Time-lapse* (a full day in 90 s).
+* **Dusk:** windows glow (a few light first, most by night — a shader hook on the merged walls: no new geometry), streetlamps brighten, ground light pools and car headlights fade in.
+* **Weather:** clear · rain (streak particles, wet darkening, soft fog) · snow (flakes **and snow on roofs, lawns and tree tops**) · fog. *Auto* re-rolls every few minutes (seeded, repeatable).
+* **Life** (`js/life.js`): ~50 cars follow the road polylines (right-hand lanes, the roundabout circulates counter-clockwise, speed drops with the simulated traffic load),
+  ~54 walkers use the sidewalks, the fountain sparkles. Traffic and walkers thin out at night and in bad weather; rush hours are busier.
+* **Cost:** cars (2 draw calls), walkers (1), headlights (1), lamp pools (1), fountain (1), rain (1), snow (1); all instanced / GPU-animated. Motion is *continuous rendering*, so it is
+  budgeted: *Space* (or the **Life** dock button) pauses it and the loop returns to **0 frames at rest**; Fast mode halves the agents, drops the sparkle and throttles animation frames to ~30 fps;
+  a hidden tab stops the loop outright. `?life=0` (or the OS "reduce motion" setting) starts paused.
+
+## Town stats, progress, quests
+
+* **Stats bar** (top centre): population, happiness, budget (+ monthly balance, green/red are used for this status only), date + clock, and exploration progress. All derived from
+  `overlayData.simulate()` + the numbers in `js/town-config.js`, so the bar always agrees with the layers.
+* **Explore** every building: unvisited ones float a glowing category-coloured diamond; the first click bursts it, adds XP, lights a soft footprint under the building, shows a toast and chime,
+  and ticks the counter (`4 / 37`). Saved in `localStorage` (`village.progress.v1`), *Reset progress* in the Quests panel (two clicks).
+* **Hover card:** glowing tooltip with name, category, *New to you / Explored*, residents (or staff) and happiness.
+* **Quests** (J): "Find the bank" (a waypoint beam + a dashed path that follows the roads from your last stop), "Meet three locals", "Pay a visit to City Hall", "Chase the traffic",
+  "Night owl", "Rain check", "Care and community", "Say cheese". Quests complete themselves; all defined in `town-config.js`.
+* **Mini-map** (bottom-left): click or drag to jump; shows the view footprint, explored buildings and the quest target.
+* **Photo mode** (O): hides the UI, enables tilt-shift, *Save PNG*, Esc exits.
+* **Sound** (M): procedural Web Audio (wind, town murmur, rain, fountain, birds by day, crickets at night, chimes). It starts after your first click (autoplay rules); the mute choice is remembered.
+  It follows zoom (far = murmur, close = birds / fountain), time of day and weather. No audio files.
+
+## Verification (v3)
+
+`node tools/verify.mjs` runs 65 PASS/FAIL checks over: both camera modes, hover card, click, sidebar filter, free orbit (right-drag, Shift-drag, presets, compass, top-down lock), all 8
+layers (stacking, dimming, legend, draw-call budget), render-on-demand (0 idle frames; traffic layer / Life on = animated; off = asleep), day/night + weather, stats bar, progress persistence
+across reload, hooks, quests, mini-map, photo mode, sound, and zero console errors. `node tools/perf.mjs --budget` also measures the living town, night, rain, snow, and every layer at once.
+
+## Performance budget (v3, measured)
+
+Headless Chrome + SwiftShader (CPU rasteriser), 1280×720, `node tools/perf.mjs --budget`. Draw calls and triangles are exact; milliseconds are only good for comparing runs on the same machine (run-to-run noise ≈ ±20 %), not real-GPU frame times.
+
+| Scene (iso view) | Draw calls | Triangles | Sync render ms |
+|---|---|---|---|
+| v2 baseline | 128 | 79,654 | 104–147 |
+| v3 default (Life on, clear day) | 136 | 92,574 | 119–146 |
+| v3 night + Life | 138 | 92,770 | ≈143 |
+| v3 rain / snow + Life | 137 | 92,574 | ≈126–131 |
+| v3 Traffic layer on | 138 | 93,808 | ≈131–139 |
+| v3 **all 8 layers** stacked | 162 | 107,798 | ≈168–175 |
+| v3 worst case: all layers + night + rain + Life | 165 | 107,994 | ≈175–196 |
+| v3 tilt-shift on | 138 | 92,578 | ≈250–297 |
+
+Budget (≤ 200 calls, ≤ 120k triangles) holds in every case. Idle frames: **0** with Life paused and no animated layer; Life on or the Traffic layer on render continuously
+(SwiftShader manages ~8–11 fps for that at the lowest resolution, which says nothing about a GPU). If the always-on town cannot keep ~30 fps even at minimum resolution, it
+pauses itself with a toast. Load-to-first-frame ≈3.4–3.9 s here (v2 ≈3.4 s): the extra modules are small, shaders for fog/night/snow compile once.
+
+
+---
+
+# v4 — phone layout and touch gestures
+
+Todd tried v3 on an iPhone in portrait (~390px, Safari). The stats bar overflowed (`POPULATIONHAPPINESS`, the Newcomer chip was clipped), the quest card wrapped one word per line and covered the map, and a pinch in isometric view orbited instead of zooming.
+
+**Desktop is unchanged.** On phones (max-width 600px, and landscape phones with a short viewport) the chrome is rearranged:
+
+- Top bar: menu, isometric / top-down, and a ⋯ menu (rotate, home, layers, labels, tilt-shift, Fast, export, help, orbit lock). 44px targets, safe-area insets.
+- Stats collapse into a compact pill (`234 pop · 61% happy · 4:00 PM · 0/37`). Tap to expand the full card.
+- The quest card is a full-width, dismissible bottom sheet (✕ or swipe down) above the dock. In landscape it becomes a single line (title + actions).
+- Mini-map is hidden by default; a Map button (and the compass) sit in the corner, and stay above the quest sheet. Tap Map to open it.
+- Layers, Sky, Quests, Help, the business list and the info panel open as bottom sheets with a drag handle and a dim scrim.
+- `viewport-fit=cover`, `maximum-scale=1`, `user-scalable=no`, `touch-action: none` on the page (sheets keep `pan-y` so they still scroll). Safari's page-pinch is cancelled.
+
+**Gestures:** one-finger drag pans; two-finger pinch zooms about the midpoint; two-finger twist orbits only after ~15° with little scale change, then that choice is locked. Orbit lock turns twist off. Top-down is pan + pinch-zoom only. Double-tap zooms in.
+
+Asset URLs are cache-busted with `?v=4`. `window.VILLAGE_VERSION === "4"`.
+
+`node tools/verify.mjs` now also boots an iPhone 14 viewport, checks for overflow / overlapping text, and drives pinch and twist through CDP `Input.dispatchTouchEvent`.
