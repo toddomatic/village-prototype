@@ -422,6 +422,7 @@
     const rows = {};
     function buildPanel() {
       panel.innerHTML = '';
+      const handle = document.createElement('div'); handle.className = 'sheet-handle'; handle.setAttribute('aria-hidden', 'true'); panel.appendChild(handle);
       const head = document.createElement('div'); head.className = 'ph';
       head.innerHTML = '<h2>Data layers</h2><span>Simulated · stack as many as you like</span>';
       const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Close'); x.onclick = () => setPanel(false); head.appendChild(x); panel.appendChild(head);
@@ -443,7 +444,7 @@
       const n = active().length; btn.classList.toggle('on', n > 0 || panelOpen); btn.setAttribute('aria-pressed', String(n > 0));
       const badge = btn.querySelector('em'); if (badge) { badge.textContent = n ? n : ''; badge.hidden = !n; }
     }
-    function setPanel(open) { panelOpen = !!open; panel.hidden = !panelOpen; if (panelOpen && $('help')) $('help').hidden = true; syncUI(); }
+    function setPanel(open) { panelOpen = !!open; panel.hidden = !panelOpen; if (panelOpen && $('help')) $('help').hidden = true; if (panelOpen) document.body.classList.remove('more-open'); syncUI(); if (window.Village && Village.syncScrim) Village.syncScrim(); }
     function renderLegend() {
       const act = D.LAYERS.filter((l) => isOn(l.id)); legend.hidden = !act.length; legend.innerHTML = ''; if (!act.length) return;
       for (const l of act) {

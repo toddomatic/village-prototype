@@ -48,6 +48,12 @@
       $('st-level').textContent = lv.title; $('st-explored').textContent = `${s.explored} / ${s.total}`;
       $('st-xp').querySelector('u').style.width = Math.round(s.explored / s.total * 100) + '%'; $('st-xp').title = `${lv.xp} XP${lv.to ? ' · next level at ' + lv.to : ''} — click for quests & progress`;
       $('st-clock').parentElement.title = es.live ? 'Live — following your clock. Click for sky & weather' : 'Time override. Click for sky & weather';
+      if ($('pill-pop')) {
+        $('pill-pop').textContent = s.population.toLocaleString('en-US');
+        $('pill-happy').textContent = Math.round(s.happiness) + '%';
+        $('pill-clock').textContent = fmtHour(es.hour);
+        $('pill-xp').textContent = s.explored + '/' + s.total;
+      }
     }
     setInterval(() => { if (!document.hidden) refreshStats(); }, 5000);
 
@@ -56,11 +62,12 @@
     function openPop(id, on) {
       for (const p of pops) { const open = p === id ? (on == null ? $(p).hidden : on) : false; $(p).hidden = !open; }
       $('btn-sky').classList.toggle('on', !$('sky').hidden); $('btn-quests').classList.toggle('on', !$('quests').hidden);
-      if (!$(id).hidden) { if (overlays.setPanel) overlays.setPanel(false); $('help').hidden = true; if (id === 'sky') renderSky(); else renderQuests(); }
+      if (!$(id).hidden) { if (overlays.setPanel) overlays.setPanel(false); $('help').hidden = true; document.body.classList.remove('more-open', 'stats-open'); if (id === 'sky') renderSky(); else renderQuests(); }
+      V.syncScrim && V.syncScrim();
     }
     // sky panel
     const SKY = $('sky');
-    SKY.innerHTML = `<div class="ph"><h2>Sky &amp; weather</h2><span>Follows your clock until you say otherwise</span><button class="x" aria-label="Close">×</button></div>
+    SKY.innerHTML = `<div class="sheet-handle" aria-hidden="true"></div><div class="ph"><h2>Sky &amp; weather</h2><span>Follows your clock until you say otherwise</span><button class="x" aria-label="Close">×</button></div>
       <div class="clockrow"><b id="sk-time">–</b><span id="sk-sun"></span><button id="sk-live" class="ghost">Live</button><button id="sk-cycle" class="ghost" title="Watch a whole day in 90 seconds">Time-lapse</button></div>
       <input id="sk-range" type="range" min="0" max="24" step="0.05" aria-label="Time of day">
       <div class="ticks"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>12 AM</span></div>
@@ -94,7 +101,7 @@
     const QP = $('quests');
     function renderQuests() {
       if (QP.hidden) return; const st = quests.state(), lv = progress.level(), s = V.townStats(progress, cfg);
-      QP.innerHTML = '';
+      QP.innerHTML = ''; ensureHandle(QP);
       const head = el('div', 'ph', `<h2>Quests &amp; progress</h2><span>${lv.title} · ${lv.xp} XP${lv.to ? ' · next at ' + lv.to : ''}</span>`); const x = el('button', 'x', '×'); x.onclick = () => openPop('quests', false); head.appendChild(x); QP.appendChild(head);
       const pr = el('div', 'prog', `<div><b>${s.explored}</b> of ${s.total} places explored</div><i class="bar"><u style="width:${Math.round(s.explored / s.total * 100)}%"></u></i>`); QP.appendChild(pr);
       const list = el('div', 'qlist');
@@ -111,12 +118,14 @@
     $('btn-quests').onclick = () => openPop('quests'); $('btn-sky').onclick = () => openPop('sky'); $('st-time').onclick = () => openPop('sky'); $('st-xp').onclick = () => openPop('quests');
 
     // ---- quest banner -----------------------------------------------------------------------------------------------------------
+    let questDismissed = null;
     function renderBanner() {
       const st = quests.state(), q = st.active, b = $('quest');
       const badge = $('btn-quests').querySelector('em'); badge.hidden = !q; badge.textContent = q ? '1' : '';
-      if (!q) { b.hidden = true; return; }
+      if (!q || questDismissed === q.id) { b.hidden = true; return; }
       b.hidden = false; $('q-title').textContent = q.title; $('q-text').textContent = q.intro; $('q-show').hidden = !st.target; $('q-path').hidden = !st.target; $('q-path').classList.toggle('on', st.showPath);
     }
+    if ($('q-close')) $('q-close').onclick = () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; };
     $('q-show').onclick = () => { const p = quests.targetPoint(); if (p) actions.flyTo(p[0], p[1]); };
     $('q-path').onclick = () => quests.setShowPath(!quests.state().showPath);
     quests.onUpdate(() => { renderBanner(); renderQuests(); refreshStats(); });
@@ -149,8 +158,18 @@
     })();
     const pts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], ray = new THREE.Raycaster(), gp = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), ndc = new THREE.Vector2(), hit = new THREE.Vector3();
     let mapKey = '', mapAt = 0;
+    if ($('btn-map')) {
+      $('btn-map').onclick = () => {
+        const on = !document.body.classList.contains('map-open');
+        document.body.classList.toggle('map-open', on);
+        $('btn-map').setAttribute('aria-pressed', String(on));
+        $('btn-map').title = on ? 'Hide mini-map' : 'Show mini-map';
+        if (on) drawMap(true); actions.resize && actions.resize();
+      };
+    }
     function drawMap(force) {
       if (document.body.classList.contains('photo')) return;
+      if (V.phone && V.phone() && !document.body.classList.contains('map-open') && !force) return;
       const s = rig.s, q = quests.targetPoint(), key = [s.x.toFixed(1), s.z.toFixed(1), s.zoom.toFixed(3), s.az.toFixed(3), rig.mode, innerWidth, innerHeight].join('|');
       const pulse = q ? Math.floor(performance.now() / 120) : 0; if (!force && key === mapKey && !q) return; if (!force && key === mapKey && performance.now() - mapAt < 110) return; mapKey = key; mapAt = performance.now();
       mx.clearRect(0, 0, mc.width, mc.height); mx.drawImage(base, 0, 0);
@@ -182,7 +201,51 @@
     window.addEventListener('pointermove', poke);
     $('btn-photo').onclick = () => setPhoto(!photoOn); $('photo-exit').onclick = () => setPhoto(false);
     $('photo-save').onclick = () => { sound.shutter(); actions.savePhoto(); };
-    function closeAll() { openPop('sky', false); openPop('quests', false); overlays.setPanel && overlays.setPanel(false); $('help').hidden = true; }
+    function closeAll() {
+      openPop('sky', false); openPop('quests', false); overlays.setPanel && overlays.setPanel(false); $('help').hidden = true;
+      document.body.classList.remove('more-open', 'stats-open');
+      if (V.phone && V.phone()) { const side = $('sidebar'); if (side) { side.classList.remove('open'); document.body.classList.remove('side-open'); } }
+      V.syncScrim && V.syncScrim();
+    }
+    if ($('scrim')) $('scrim').onclick = () => closeAll();
+    if ($('stats-pill')) $('stats-pill').onclick = () => {
+      const on = !document.body.classList.contains('stats-open');
+      document.body.classList.toggle('stats-open', on);
+      $('stats-pill').setAttribute('aria-expanded', String(on));
+    };
+
+    function ensureHandle(node) {
+      if (!node || node.querySelector('.sheet-handle')) return;
+      const bar = el('div', 'sheet-handle'); bar.setAttribute('aria-hidden', 'true'); node.insertBefore(bar, node.firstChild);
+    }
+    function bindSheet(node, closeFn) {
+      if (!node) return; ensureHandle(node);
+      let startY = 0, dy = 0, active = false;
+      node.addEventListener('pointerdown', (e) => {
+        if (!V.phone || !V.phone()) return;
+        if (e.target.closest('input, textarea, select, button, a, .lrow, .wchip, .item, .chip, canvas, #sk-range')) return;
+        const top = node.getBoundingClientRect().top;
+        if (!e.target.closest('.sheet-handle, .ph, .side-head') && e.clientY > top + 40) return;
+        active = true; startY = e.clientY; dy = 0; node.setPointerCapture(e.pointerId); node.classList.add('dragging');
+      });
+      node.addEventListener('pointermove', (e) => {
+        if (!active) return; dy = Math.max(0, e.clientY - startY); node.style.transition = 'none'; node.style.transform = 'translateY(' + dy + 'px)';
+      });
+      const end = () => {
+        if (!active) return; active = false; node.classList.remove('dragging'); node.style.transition = '';
+        if (dy > 80) { node.style.transform = ''; closeFn(); } else node.style.transform = '';
+        dy = 0;
+      };
+      node.addEventListener('pointerup', end); node.addEventListener('pointercancel', end);
+    }
+    bindSheet($('sky'), () => openPop('sky', false));
+    bindSheet($('quests'), () => openPop('quests', false));
+    bindSheet($('help'), () => { $('help').hidden = true; V.syncScrim && V.syncScrim(); });
+    bindSheet($('info'), () => actions.select && actions.select(null));
+    bindSheet($('layers'), () => overlays.setPanel && overlays.setPanel(false));
+    bindSheet($('sidebar'), () => { $('sidebar').classList.remove('open'); document.body.classList.remove('side-open'); V.syncScrim && V.syncScrim(); actions.resize && actions.resize(); });
+    bindSheet($('quest'), () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; });
+
 
     // ---- keys ----------------------------------------------------------------------------------------------------------------------------------
     window.addEventListener('keydown', (e) => {
@@ -190,10 +253,10 @@
       const k = e.key.toLowerCase();
       if (k === 'n') openPop('sky'); else if (k === 'j') openPop('quests'); else if (k === 'm') $('btn-sound').click(); else if (k === 'o') setPhoto(!photoOn);
       else if (k === ' ' && e.target.tagName !== 'BUTTON' && e.target.type !== 'checkbox') { actions.setLife(!life.enabled()); e.preventDefault(); }
-      else if (k === 'escape') { if (photoOn) setPhoto(false); else if (!$('sky').hidden || !$('quests').hidden) closeAll(); }
+      else if (k === 'escape') { if (photoOn) setPhoto(false); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open')) closeAll(); }
     });
 
     refreshStats(); renderBanner(); setLifeBtn();
-    return { toast, refreshStats, drawMap, setLifeBtn, setSoundBtn, setPhoto, isPhoto: () => photoOn, renderSky, renderQuests, openPop, closeAll, fmtHour };
+    return { toast, refreshStats, drawMap, setLifeBtn, setSoundBtn, setPhoto, isPhoto: () => photoOn, renderSky, renderQuests, openPop, closeAll, fmtHour, dismissQuest: () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; } };
   };
 })();

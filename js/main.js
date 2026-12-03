@@ -99,7 +99,8 @@
     bounds: L.BOUNDS, wake, insets: () => (ui ? ui.insets() : { top: 64, left: window.innerWidth < 820 ? 0 : 314 }),
     onHover: (x, y) => hover(x, y),
     onClick: (x, y) => { const id = pick(x, y); if (id) select(id); else select(null); if (window.matchMedia('(hover: none)').matches) setHover(null); },
-    onMode: (m) => ui.setMode(m),
+    onMode: (m) => ui && ui.setMode(m),
+    onOrbitLock: (on) => ui && ui.setToggle("orbit", on),
   });
   const cfg = V.townConfig.data;
   const qs = new URLSearchParams(location.search);
@@ -313,8 +314,22 @@
   // one-time hint about the new controls
   const hint = $('hint');
   function showHint(text, ms) { hint.textContent = text; hint.hidden = false; hint.classList.add('show'); clearTimeout(showHint.t); showHint.t = setTimeout(() => { hint.classList.remove('show'); setTimeout(() => { hint.hidden = true; }, 400); }, ms); }
-  let seen = false; try { seen = localStorage.getItem('village.hint3') === '1'; } catch (e) { /* ignore */ }
-  if (!seen) setTimeout(() => { showHint('Right-drag or Shift-drag to orbit · Q / E snap · G opens the data layers', 9000); try { localStorage.setItem('village.hint3', '1'); } catch (e) { /* ignore */ } }, 2200);
+  let seen = false; try { seen = localStorage.getItem('village.hint4') === '1'; } catch (e) { /* ignore */ }
+  if (!seen) setTimeout(() => {
+    showHint(V.phone() ? 'Drag to pan · pinch to zoom · twist to orbit · ⋯ for more' : 'Right-drag or Shift-drag to orbit · pinch to zoom · Q / E snap · G opens the data layers', 9000);
+    try { localStorage.setItem('village.hint4', '1'); } catch (e) { /* ignore */ }
+  }, 2200);
+  V.watchPhone((phone) => {
+    if (phone) { const side = $('sidebar'); side.classList.remove('open'); document.body.classList.remove('side-open', 'more-open'); }
+    V.syncScrim && V.syncScrim(); resize(); wake();
+  });
+  const scrimObs = new MutationObserver(() => V.syncScrim && V.syncScrim());
+  scrimObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  ['layers', 'sky', 'quests', 'help', 'info', 'sidebar'].forEach((id) => { const n = $(id); if (n) scrimObs.observe(n, { attributes: true, attributeFilter: ['hidden', 'class'] }); });
+  document.addEventListener('touchmove', (e) => {
+    if (e.target.closest && e.target.closest('#layers, #sky, #quests, #help, #info, #sidebar, #legend, #quest, #statsbar, #topbar .controls, #minimap')) return;
+    if (e.touches && e.touches.length > 1) e.preventDefault();
+  }, { passive: false });
   app.showHint = showHint;
   const h = decodeURIComponent((location.hash || '').slice(1));
   if (h && recs[h]) select(h);

@@ -32,7 +32,8 @@ button { cursor: pointer; }
 }
 h1 { margin: 0; font-family: var(--display); font-size: 12px; font-weight: 700; letter-spacing: 0.34em; text-transform: uppercase; color: var(--ink); white-space: nowrap; }
 h1 span { color: var(--accent); text-shadow: 0 0 14px rgba(217,70,239,0.7); }
-.controls { margin-left: auto; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.controls { margin-left: 0; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+#topbar > .seg[aria-label="Camera mode"] { margin-left: auto; } /* sits with the controls cluster on the right, as before */
 .controls::-webkit-scrollbar { display: none; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel-2); flex: none; }
 .seg button, .tog, .icon, .glow {
@@ -270,3 +271,174 @@ body.side-open #legend { left: 322px; }
 #photo-chip { position: fixed; z-index: 20; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); opacity: 0; transition: opacity .4s; }
 #photo-chip.show { opacity: 1; }
 body.photo #topbar, body.photo #sidebar, body.photo #statsbar, body.photo #quest, body.photo #dock, body.photo #mapbox, body.photo #legend, body.photo #layers, body.photo #info, body.photo .pop, body.photo #help, body.photo #hint, body.photo #toasts, body.photo #ovl-labels, body.photo #labels, body.photo #tip { display: none !important; }
+
+/* ---------- v4: phone layout (≤600px, and landscape phones). Desktop is unchanged. ---------- */
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px); }
+html, body { overscroll-behavior: none; touch-action: none; width: 100%; }
+#view { touch-action: none; }
+#layers, #sky, #quests, #help, #info, #sidebar, #legend, #quest, .pop, #topbar .controls, #more-tray { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#stats-pill, #btn-more, #btn-map, #q-close, .sheet-handle { display: none; }
+#scrim { position: fixed; inset: 0; z-index: 6; background: rgba(5,5,8,0.46); border: 0; padding: 0; }
+#quest .q-actions { display: contents; }
+
+@media (max-width: 600px), (max-height: 500px) and (orientation: landscape) {
+  #btn-more, #stats-pill, #btn-map, #q-close, .sheet-handle { display: block; }
+  .sheet-handle { width: 44px; height: 5px; margin: 2px auto 10px; border-radius: 99px; background: rgba(255,255,255,0.22); flex: none; pointer-events: none; }
+
+  #topbar {
+    top: max(8px, var(--sat)); left: max(8px, var(--sal)); right: max(8px, var(--sar));
+    height: 48px; min-height: 48px; padding: 0 6px 0 6px; gap: 8px; z-index: 8;
+  }
+  #topbar h1 { display: none; }
+  #btn-sidebar, #btn-more, #btn-help.icon, #btn-map, #compass, #dock button, #q-close, #stats-pill {
+    min-width: 44px; min-height: 44px;
+  }
+  #btn-sidebar, #btn-more { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; font-size: 18px; }
+  #topbar { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; }
+  #btn-sidebar { grid-column: 1; grid-row: 1; }
+  #topbar > .seg[aria-label="Camera mode"] { grid-column: 2; grid-row: 1; margin: 0; justify-self: center; width: auto; min-height: 44px; }
+  #topbar > .seg[aria-label="Camera mode"] button { min-height: 44px; padding: 0 14px; }
+  #btn-more { grid-column: 3; grid-row: 1; justify-self: end; }
+  #topbar .controls { grid-column: 1 / -1; grid-row: 2; }
+  #topbar .controls {
+    display: none; position: absolute; top: calc(100% + 8px); right: 0; left: auto;
+    flex-direction: column; align-items: stretch; gap: 8px; padding: 10px;
+    width: min(280px, calc(100vw - 16px)); max-height: calc(100dvh - 80px - var(--sat) - var(--sab));
+    overflow-y: auto; border-radius: 14px; border: 1px solid var(--line); background: var(--panel);
+    box-shadow: 0 12px 40px rgba(0,0,0,0.65), 0 0 24px rgba(217,70,239,0.12);
+  }
+  body.more-open #topbar .controls { display: flex; }
+  #topbar .controls .seg, #topbar .controls .tog, #topbar .controls .glow, #topbar .controls .icon {
+    width: 100%; justify-content: center; min-height: 44px; border-radius: 10px;
+  }
+  #rotate-seg button { flex: 1; min-height: 44px; }
+  /* Keep the iso / top-down toggle in the slim top bar */
+  #topbar .controls .seg[aria-label="Camera mode"],
+  #topbar > .seg[aria-label="Camera mode"] { display: inline-flex; }
+  #btn-orbit { order: 8; }
+
+  /* The mode segment lives inside .controls in the markup; hoist a copy visually by pinning it to the header. */
+  #topbar .seg[aria-label="Camera mode"] {
+    position: static; width: auto; min-height: 44px;
+  }
+
+  #statsbar { display: none; }
+  #stats-pill {
+    position: fixed; z-index: 6; top: calc(max(8px, var(--sat)) + 54px); left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px; padding: 0 14px; height: 44px;
+    max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+    border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    font: inherit; box-shadow: 0 8px 24px rgba(0,0,0,0.5), 0 0 16px rgba(217,70,239,0.1); white-space: nowrap;
+  }
+  #stats-pill b { font-family: var(--display); font-size: 14px; font-weight: 700; }
+  #stats-pill span { font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  #stats-pill b + span { margin-left: -4px; }
+  body.stats-open #statsbar {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 10px;
+    top: calc(max(8px, var(--sat)) + 102px); width: min(340px, calc(100vw - 16px)); max-width: calc(100vw - 16px);
+    transform: translateX(-50%);
+  }
+  body.stats-open #statsbar .stat { padding: 8px 10px; }
+  body.stats-open #stats-pill { box-shadow: 0 0 18px rgba(217,70,239,0.35); border-color: rgba(217,70,239,0.5); }
+
+  /* Quest: full-width dismissible bottom sheet, above the dock */
+  #quest {
+    top: auto; bottom: calc(72px + var(--sab)); left: max(8px, var(--sal)); right: max(8px, var(--sar));
+    transform: none; max-width: none; width: auto;
+    display: grid; grid-template-columns: 36px 1fr auto; grid-template-rows: auto auto auto; gap: 4px 10px;
+    align-items: center; padding: 10px 44px 12px 12px; border-radius: 16px 16px 14px 14px;
+  }
+  #quest[hidden] { display: none !important; }
+  #quest .sheet-handle { grid-column: 1 / -1; margin: 0 auto 2px; }
+  #quest .q-ico { grid-row: 2; width: 36px; height: 36px; }
+  #quest .q-body { grid-row: 2; grid-column: 2 / -1; min-width: 0; }
+  #quest .q-body b, #quest .q-body span { white-space: normal; overflow-wrap: anywhere; }
+  #quest .q-actions { display: flex; gap: 8px; grid-column: 2 / -1; grid-row: 3; }
+  #quest .q-actions .ghost { min-height: 44px; padding: 0 14px; flex: none; }
+  #q-close { display: grid; place-items: center; position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; }
+
+  #dock {
+    left: 50%; bottom: calc(8px + var(--sab)); transform: translateX(-50%);
+    width: auto; max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+    padding: 4px; gap: 0; z-index: 7;
+  }
+  #dock button { min-width: 56px; min-height: 48px; padding: 6px 6px 4px; }
+  #dock button span { font-size: 9px; }
+
+  /* Mini-map hidden by default; a 44px toggle (and the compass) sit in the corner */
+  #mapbox {
+    left: max(8px, var(--sal)); bottom: calc(72px + var(--sab));
+    width: 44px; height: 44px; z-index: 5;
+  }
+  /* Keep the map toggle and compass above the quest sheet so they never sit on top of it */
+  body:has(#quest:not([hidden])) #mapbox { bottom: calc(220px + var(--sab)); }
+  body.landscape-phone:has(#quest:not([hidden])) #mapbox { bottom: calc(168px + var(--sab)); }
+  body.side-open #mapbox { left: max(8px, var(--sal)); }
+  #btn-map {
+    position: absolute; inset: 0; z-index: 2; border-radius: 14px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+  }
+  #minimap { display: none; }
+  #compass { top: auto; bottom: 52px; right: 0; width: 44px; height: 44px; }
+  body.map-open #mapbox { width: 148px; height: 128px; }
+  body.map-open #minimap { display: block; width: 100%; height: 100%; }
+  body.map-open #btn-map { inset: auto; top: -8px; right: -8px; width: 44px; height: 44px; border-radius: 50%; font-size: 0; }
+  body.map-open #btn-map::after { content: '×'; font-size: 18px; color: var(--ink); }
+  body.map-open #compass { bottom: auto; top: -8px; right: 40px; }
+
+  #legend {
+    left: max(8px, var(--sal)); right: auto; bottom: calc(132px + var(--sab));
+    width: min(220px, calc(100vw - 24px)); max-height: 22vh; z-index: 4;
+  }
+  body.side-open #legend { left: max(8px, var(--sal)); }
+  body.map-open #legend { left: calc(max(8px, var(--sal)) + 160px); }
+
+  /* Panels become bottom sheets */
+  #layers, #sky, #quests, #help, #info, .pop {
+    top: auto !important; right: 0 !important; left: 0 !important; bottom: 0 !important;
+    width: 100% !important; max-width: none !important;
+    max-height: min(78dvh, calc(100dvh - 56px - var(--sat)));
+    border-radius: 18px 18px 0 0; padding-bottom: calc(16px + var(--sab));
+    transform: none; z-index: 9;
+    box-shadow: 0 -12px 40px rgba(0,0,0,0.65), 0 0 28px rgba(217,70,239,0.12);
+  }
+  #info { width: 100% !important; }
+  #sidebar {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: min(78dvh, calc(100dvh - 56px - var(--sat)));
+    border-radius: 18px 18px 0 0; transform: translateY(110%); padding-bottom: var(--sab);
+    z-index: 9;
+  }
+  #sidebar.open { transform: none; }
+  #scrim { display: block; }
+  #scrim[hidden] { display: none !important; }
+
+  #hint { left: 50%; bottom: calc(128px + var(--sab)); transform: translateX(-50%); max-width: calc(100vw - 24px); white-space: normal; text-align: center; font-size: 12px; padding: 8px 12px; }
+  #toasts { top: auto; bottom: calc(200px + var(--sab)); left: 50%; max-width: calc(100vw - 16px); }
+  #photo-chip { top: calc(10px + var(--sat)); }
+
+  /* 44px close targets on sheets */
+  #layers .x, .pop .x, #help .x, #info-close { width: 44px; height: 44px; top: 4px; right: 4px; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  #topbar { height: 44px; min-height: 44px; }
+  #stats-pill { top: calc(max(6px, var(--sat)) + 50px); height: 36px; min-height: 36px; padding: 0 12px; }
+  body.stats-open #statsbar { top: calc(max(6px, var(--sat)) + 90px); max-height: 50vh; overflow-y: auto; }
+  #quest {
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 10px;
+    bottom: calc(56px + var(--sab)); padding: 10px 8px 8px 12px;
+  }
+  #quest .sheet-handle { position: absolute; top: 5px; left: 50%; margin: 0; transform: translateX(-50%); }
+  #quest .q-body { flex: 1; min-width: 0; }
+  #quest .q-body span { display: none; } /* one-line in landscape: title + actions only */
+  #quest .q-body b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #quest .q-actions { display: flex; flex: none; grid-row: auto; grid-column: auto; }
+  #q-close { position: static; flex: none; }
+  #dock { padding: 2px; }
+  #dock button { min-width: 48px; min-height: 44px; padding: 4px 4px 2px; }
+  #mapbox { bottom: calc(56px + var(--sab)); }
+  #legend { bottom: calc(56px + var(--sab)); max-height: 28vh; }
+  #layers, #sky, #quests, #help, #info, .pop, #sidebar { max-height: min(88dvh, calc(100dvh - 8px - var(--sat))); }
+}
+
