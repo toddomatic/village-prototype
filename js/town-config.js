@@ -100,14 +100,49 @@
 
     // ---- warm copy ---------------------------------------------------------------------------------------------------------
     copy: {
-      welcome: 'Welcome to Maplewood. Wander about, click a building and see what it has to say.',
-      greeting: { night: 'Quiet night in town', dawn: 'Early start in town', morning: 'Good morning, Maplewood', afternoon: 'Good afternoon, Maplewood', evening: 'Good evening, Maplewood' },
+      welcome: 'Welcome to {town}. Wander about, click a building and see what it has to say.',
+      greeting: { night: 'Quiet night in town', dawn: 'Early start in town', morning: 'Good morning, {town}', afternoon: 'Good afternoon, {town}', evening: 'Good evening, {town}' },
       visit: ['Nice find.', 'Door is open.', 'Good to see you.', 'Say hello.', 'Pop in.'],
-      allVisited: 'You have been everywhere. Maplewood officially knows your name.',
+      allVisited: 'You have been everywhere. {town} officially knows your name.',
       photoHint: 'Photo mode · Esc to exit',
       soundHint: 'Click anywhere to wake up the town’s sound',
     },
   };
+
+  // ---- the editable city (data/city.json, api/city.php or the embedded js/city-default.js) overrides the defaults above --------
+  // Only plain data is taken from it; anything missing keeps the default. Geometry stays in layout.js (keyed by building id).
+  function applyCity(city) {
+    if (!city || typeof city !== 'object') return;
+    const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+    const t = city.town || {};
+    if (typeof t.name === 'string' && t.name.trim()) config.town.name = t.name.trim().slice(0, 60);
+    if (typeof t.tagline === 'string') config.town.tagline = t.tagline.slice(0, 140);
+    for (const k of Object.keys(config.economy)) config.economy[k] = num((city.economy || {})[k], config.economy[k]);
+    config.happiness.visitBoost = num((city.happiness || {}).visitBoost, config.happiness.visitBoost);
+    const pr = city.progress || {};
+    config.progress.xpPerBuilding = num(pr.xpPerBuilding, config.progress.xpPerBuilding);
+    if (Array.isArray(pr.levels) && pr.levels.length) config.progress.levels = pr.levels.filter((l) => l && typeof l.title === 'string').map((l) => ({ xp: num(+l.xp, 0), title: l.title })).sort((a, b) => a.xp - b.xp);
+    if (Array.isArray(city.quests)) config.quests = city.quests.filter((q) => q && q.id && q.title && q.type).map((q) => Object.assign({}, q));
+    const sc = city.scenarios || {};
+    if (sc.open === 'tab' || sc.open === 'iframe') config.scenarios.open = sc.open;
+    if (sc.byCategory) for (const k of Object.keys(sc.byCategory)) config.scenarios.byCategory[k] = Object.assign({}, config.scenarios.byCategory[k], sc.byCategory[k]);
+    config.scenarios.byBuilding = {};
+    for (const [id, b] of Object.entries(city.buildings || {})) {
+      const s = b && b.scenario; if (!s || typeof s !== 'object') continue;
+      const clean = {}; for (const k of ['id', 'title', 'url', 'open', 'text']) if (typeof s[k] === 'string' && s[k].trim()) clean[k] = s[k].trim();
+      if (clean.url && !/^(https?:\/\/|\.{0,2}\/|[a-z0-9_-]+\/)/i.test(clean.url)) delete clean.url; // no javascript: or data: urls
+      if (Object.keys(clean).length) config.scenarios.byBuilding[id] = clean;
+    }
+  }
+  function fillTown(o) {
+    for (const k of Object.keys(o)) {
+      if (typeof o[k] === 'string') o[k] = o[k].split('{town}').join(config.town.name);
+      else if (o[k] && typeof o[k] === 'object') fillTown(o[k]);
+    }
+  }
+  applyCity(V.CITY || V.CITY_DEFAULT);
+  fillTown(config.copy);
+  if (V.EMBED) config.progress.storageKey += '.admin-preview'; // the admin preview never touches the visitor's own progress
 
   function asScenario(raw) {
     if (!raw) return {};

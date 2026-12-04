@@ -142,6 +142,22 @@
   add('house-o3', 'Orchard Lane House 3', 'residential', 'house', -68, 76, 9, 9, 4.5, 'E', '#efe0b8', '#7a5f4a');
   add('house-o4', 'Orchard Lane House 4', 'residential', 'house', -69, 91, 9, 9, 4.5, 'E', '#d9cfe0', '#6a5b7a');
 
+  const ALL_IDS = B.map((b) => b.id); // every lot, including ones the city hides (the admin needs them)
+  const LOTS_BY_ID = {}; B.forEach((b) => { LOTS_BY_ID[b.id] = { id: b.id, name: b.name, type: b.type, style: b.style, x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, facing: b.facing || 'S', sign: b.sign || '' }; });
+  // The editable city (data/city.json) renames, recategorises, re-signs, hides or re-models buildings by id.
+  // Ids that are not in the layout are ignored; layout buildings missing from the city keep their baked-in values.
+  const CITY = V.CITY || V.CITY_DEFAULT || {};
+  const CB = CITY.buildings || {};
+  for (let i = B.length - 1; i >= 0; i--) {
+    const b = B[i], c = CB[b.id]; if (!c || typeof c !== 'object') continue;
+    if (c.hidden === true) { B.splice(i, 1); continue; }
+    if (typeof c.name === 'string' && c.name.trim()) b.name = c.name.trim().slice(0, 80);
+    if (typeof c.category === 'string' && CATEGORIES[c.category]) b.type = c.category;
+    if (typeof c.sign === 'string' && c.sign.trim()) b.sign = c.sign.trim().slice(0, 40).toUpperCase();
+    if (typeof c.description === 'string') b.description = c.description.slice(0, 600);
+    if (c.stats && typeof c.stats === 'object') b.statOverrides = c.stats;
+    if (c.model && typeof c.model === 'object' && typeof c.model.url === 'string' && c.model.url) b.model = { url: c.model.url + (c.model.v && !/^blob:/.test(c.model.url) ? '?v=' + encodeURIComponent(c.model.v) : ''), tris: c.model.tris || 0 };
+  }
   const BUILDINGS = B.map(b => {
     const sc = (V.townConfig && V.townConfig.scenarioFor) ? V.townConfig.scenarioFor(b) : null;
     return Object.assign({ scenario: (sc && sc.text) || SCENARIOS[b.type] }, b);
@@ -211,7 +227,7 @@
   function inRect(x, z, r, m) { m = m || 0; return x > r.minX - m && x < r.maxX + m && z > r.minZ - m && z < r.maxZ + m; }
 
   V.layout = {
-    CATEGORIES, SCENARIOS, BOUNDS, SLAB, ROADS, LOTS, BUILDINGS,
+    CATEGORIES, SCENARIOS, BOUNDS, SLAB, ROADS, LOTS, BUILDINGS, ALL_IDS, LOTS_BY_ID,
     rectOf, samplePolyline, roadClearance, rectClearance, inRect, distPointSeg,
     lotRect(l) { return { minX: l.x - l.w / 2, maxX: l.x + l.w / 2, minZ: l.z - l.d / 2, maxZ: l.z + l.d / 2 }; },
   };
