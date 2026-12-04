@@ -395,7 +395,7 @@
       QP.appendChild(list);
       const foot = el('div', 'pf'); const msg = el('small', '', 'Saved on this device. ' + (s.explored === s.total ? cfg.copy.allVisited : 'Click buildings to light them up.'));
       const rs = el('button', 'ghost', 'Reset progress'); let armed = 0;
-      rs.onclick = () => { if (!armed) { armed = 1; rs.textContent = 'Really reset?'; rs.classList.add('warn'); setTimeout(() => { armed = 0; rs.textContent = 'Reset progress'; rs.classList.remove('warn'); }, 3500); } else { armed = 0; progress.reset(); quests.reset(); toast('Progress cleared. Fresh start, Maplewood is all yours again.', ''); renderQuests(); } };
+      rs.onclick = () => { if (!armed) { armed = 1; rs.textContent = 'Really reset?'; rs.classList.add('warn'); setTimeout(() => { armed = 0; rs.textContent = 'Reset progress'; rs.classList.remove('warn'); }, 3500); } else { armed = 0; progress.reset(); quests.reset(); toast('Progress cleared. Fresh start, ' + cfg.town.name + ' is all yours again.', ''); renderQuests(); } };
       foot.append(msg, rs); QP.appendChild(foot);
     }
     $('btn-quests').onclick = () => openPop('quests'); $('btn-sky').onclick = () => openPop('sky'); $('st-time').onclick = () => openPop('sky'); $('st-xp').onclick = () => { if (V.phone && V.phone()) { $('stats-pill') && $('stats-pill').click(); } else { const on = $('activity') && $('activity').hidden; setActivityOpen(on); } };

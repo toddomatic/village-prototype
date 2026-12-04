@@ -54,8 +54,12 @@
   const proxyMat = new T.MeshBasicMaterial({ side: T.DoubleSide });
   const pickables = []; // invisible AABB proxies of each building's main masses (+ pad): picking never touches the render meshes
   const _bb = new T.Box3(), _sz = new T.Vector3(), _ct = new T.Vector3();
+  // Buildings with an uploaded model (city.json -> buildings[id].model) render their blockout separately so it can be swapped
+  // for the .glb once it loads (and shown again if it fails). The invisible pick boxes always come from the blockout.
+  const detached = {};
   for (const rec of L.BUILDINGS) {
     const g = V.buildBuilding(rec); bgroup.add(g); recs[rec.id] = rec;
+    if (rec.model && rec.model.url) detached[rec.id] = g;
     rec._center = [(rec._bbox.min[0] + rec._bbox.max[0]) / 2, (rec._bbox.min[2] + rec._bbox.max[2]) / 2];
     g.traverse((o) => {
       if (!o.isMesh || o.userData.isSign) return;
@@ -67,7 +71,11 @@
   }
   const scatterGroup = V.buildScatter(); root.add(scatterGroup);
   root.updateMatrixWorld(true);
-  const optimized = V.optimize([root], { cheap: !/[?&]lambert=0/.test(location.search) }); // ?lambert=0 keeps MeshStandardMaterial everywhere (A/B check)
+  const cheapMats = !/[?&]lambert=0/.test(location.search);
+  const detIds = Object.keys(detached);
+  detIds.forEach((id) => bgroup.remove(detached[id]));
+  const optimized = V.optimize([root], { cheap: cheapMats });
+  detIds.forEach((id) => { bgroup.add(detached[id]); detached[id].updateMatrixWorld(true); }); // ?lambert=0 keeps MeshStandardMaterial everywhere (A/B check)
   scene.add(optimized.group);
 
   // ---- highlights (hover + selected), never part of the export ------------------------------
@@ -112,6 +120,8 @@
     flyTo: (x, z) => jumpTo(x, z),
     onChange: () => { if (quests) quests.check(false); },
   });
+  const blockRender = {};
+  for (const id of detIds) { const o = V.optimize([detached[id]], { cheap: cheapMats }); o.group.name = 'blockout-' + id; scene.add(o.group); overlays.patch(o.group); blockRender[id] = o.group; }
   overlays.patch(optimized.group); // base town gets the env (night windows, snow) + dim/desaturate hooks before its first compile
   const life = V.createLife({ scene, env, cfg, wake: () => wake() });
   overlays.patch(life.root);
@@ -242,6 +252,7 @@
   function select(id, opts) {
     opts = opts || {};
     selectedId = id; placeHL(selHL, id ? recs[id] : null);
+    if (V.EMBED && !opts.fromParent) parent.postMessage({ type: 'village:selected', id: id || null }, '*');
     if (id) exploreBuilding(id);
     ui.showInfo(id ? recs[id] : null);
     if (id && opts.fly !== false) focus(id);
@@ -285,6 +296,36 @@
 
   // ---- export --------------------------------------------------------------------------------------
   async function exportGLB() { return V.exportGLB(root); }
+  /** One building's blockout in its own frame: centred on its lot, base at y=0, metres, Y-up, front facing +Z. */
+  async function exportBuildingGLB(id) {
+    const g = bgroup.children.find((c) => c.name === id); if (!g) throw new Error('No building ' + id);
+    const c = g.clone(true); c.position.set(0, 0, 0); c.rotation.set(0, 0, 0);
+    const w = new T.Group(); w.add(c); w.updateMatrixWorld(true);
+    return V.exportGLB(w);
+  }
+
+  // ---- uploaded models (models/<id>.glb) -----------------------------------------------------------------
+  const models = {};
+  function loadModel(id, url) {
+    const rec = recs[id], g = detached[id];
+    if (!rec || !g || !window.GLTFLoader) return Promise.resolve(false);
+    models[id] = { state: 'loading', url };
+    return new window.GLTFLoader().loadAsync(url).then((gltf) => {
+      const node = gltf.scene; node.name = 'model-' + id;
+      node.position.set(rec.x, 0, rec.z); node.rotation.y = g.rotation.y;
+      let tris = 0, meshes = 0;
+      node.traverse((o) => { if (o.isMesh) { meshes++; o.castShadow = true; o.receiveShadow = true; o.userData.buildingId = id; const gg = o.geometry; tris += (gg.index ? gg.index.count : gg.attributes.position.count) / 3; } });
+      overlays.patch(node); scene.add(node);
+      if (blockRender[id]) blockRender[id].visible = false;
+      models[id] = { state: 'ready', url, node, tris: Math.round(tris), meshes };
+      renderer.shadowMap.needsUpdate = true; wake(); return true;
+    }).catch((err) => {
+      models[id] = { state: 'error', url, error: String((err && err.message) || err) };
+      console.info('[village] model for ' + id + ' did not load, keeping the blockout:', models[id].error);
+      if (blockRender[id]) blockRender[id].visible = true; wake(); return false;
+    });
+  }
+  const modelsReady = Promise.all(detIds.map((id) => loadModel(id, recs[id].model.url)));
   async function downloadGLB() {
     const buf = await exportGLB();
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' })); a.download = 'village-layout.glb';
@@ -306,7 +347,7 @@
   hud.setSoundBtn(sound.status());
   const perf = () => ({ drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries,
     textures: renderer.info.memory.textures, programs: renderer.info.programs.length, pixelRatio: curRatio, moveScale, fast, life: life.enabled(), lifeCounts: life.counts(), layers: overlays.active(), merge: optimized.stats });
-  Object.assign(app, { perf, overlays, env, life, progress, quests, sound, hud, setLife, rig, select, pick, setTilt, setLabels, exportGLB, downloadGLB, wake, render, ui,
+  Object.assign(app, { models: () => Object.fromEntries(Object.entries(models).map(([k, v]) => [k, { state: v.state, tris: v.tris || 0, meshes: v.meshes || 0, error: v.error || null }])), modelsReady, exportBuildingGLB, citySource: V.CITY_SOURCE || 'embedded', perf, overlays, env, life, progress, quests, sound, hud, setLife, rig, select, pick, setTilt, setLabels, exportGLB, downloadGLB, wake, render, ui,
     screenPos(id) { const rec = recs[id]; _v.set(rec._center[0], Math.min(rec._bbox.max[1] * 0.5, 4), rec._center[1]).project(rig.camera); return [(_v.x * 0.5 + 0.5) * window.innerWidth, (-_v.y * 0.5 + 0.5) * window.innerHeight]; },
     stats: V.SCATTER, hoverId: () => hoverId, selectedId: () => selectedId });
   window.VillageApp = app;
@@ -341,4 +382,51 @@
   app.showHint = showHint;
   const h = decodeURIComponent((location.hash || '').slice(1));
   if (h && recs[h]) select(h);
+
+  // ---- the way into the admin dashboard: long-press the title (or add ?admin to the URL). It only opens admin/,
+  // which has its own sign-in; nothing here can edit the town.
+  const logo = document.querySelector('#topbar h1');
+  if (logo && !V.EMBED) {
+    let lp = 0;
+    const cancel = () => clearTimeout(lp);
+    logo.addEventListener('pointerdown', () => { cancel(); lp = setTimeout(() => { location.href = 'admin/'; }, 1100); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => logo.addEventListener(ev, cancel));
+    logo.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  // ---- admin preview bridge (index.html?embed=admin inside admin/) --------------------------------------
+  if (V.EMBED) {
+    document.body.classList.add('embed');
+    const post = (m, tr) => parent.postMessage(m, '*', tr || []);
+    const viewState = () => ({ mode: rig.mode, x: rig.t.x, z: rig.t.z, zoom: rig.t.zoom, az: rig.t.az });
+    if (V.EMBED_VIEW) {
+      const v = V.EMBED_VIEW; if (v.mode && v.mode !== rig.mode) rig.setMode(v.mode);
+      for (const k of ['x', 'z', 'zoom', 'az']) if (typeof v[k] === 'number') { rig.t[k] = v[k]; rig.s[k] = v[k]; }
+      rig.apply(); wake();
+    }
+    function patchBuilding(id, f) {
+      const rec = recs[id]; if (!rec || !f) return;
+      if (typeof f.name === 'string' && f.name.trim()) { rec.name = f.name.trim(); if (labelEls[id]) labelEls[id].textContent = rec.name; const it = document.querySelector('.item[data-id="' + CSS.escape(id) + '"] span'); if (it) it.textContent = rec.name; }
+      if (typeof f.description === 'string') rec.description = f.description;
+      if (f.scenario && typeof f.scenario === 'object') { const sc = {}; for (const k of ['id', 'title', 'url', 'open', 'text']) if (typeof f.scenario[k] === 'string' && f.scenario[k].trim()) sc[k] = f.scenario[k].trim(); if (Object.keys(sc).length) cfg.scenarios.byBuilding[id] = sc; else delete cfg.scenarios.byBuilding[id]; }
+      if (selectedId === id) ui.showInfo(rec);
+      if (hoverId === id) fillTip(id);
+      wake();
+    }
+    window.addEventListener('message', async (e) => {
+      if (e.source !== parent || !e.data || typeof e.data.type !== 'string') return;
+      const m = e.data;
+      if (m.type === 'village:select') { if (m.id !== selectedId) select(m.id && recs[m.id] ? m.id : null, { fromParent: true, fly: m.fly !== false }); }
+      else if (m.type === 'village:patch') patchBuilding(m.id, m.fields);
+      else if (m.type === 'village:view') post({ type: 'village:view', reqId: m.reqId, view: viewState() });
+      else if (m.type === 'village:export') {
+        try {
+          const buf = m.kind === 'town' ? await exportGLB() : await exportBuildingGLB(m.id);
+          post({ type: 'village:exported', reqId: m.reqId, buffer: buf }, [buf]);
+        } catch (err) { post({ type: 'village:exported', reqId: m.reqId, error: String((err && err.message) || err) }); }
+      }
+    });
+    const summary = () => ({ ids: Object.keys(recs), stats: Object.fromEntries(Object.keys(recs).map((id) => [id, V.overlayData.buildingStats(id)])), bbox: Object.fromEntries(Object.keys(recs).map((id) => [id, recs[id]._bbox])), models: app.models(), perf: perf() });
+    modelsReady.then(() => setTimeout(() => post(Object.assign({ type: 'village:ready' }, summary())), 50));
+  }
 })();

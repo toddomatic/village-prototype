@@ -55,6 +55,7 @@
       info.style.setProperty('--c', c.color); info.hidden = false; V.syncScrim && V.syncScrim();
       $('info-name').textContent = rec.name; setTimeout(() => ui_refresh(), 0);
       $('info-cat').textContent = c.label;
+      const desc = $('info-desc'); if (desc) { desc.textContent = rec.description || ''; desc.hidden = !rec.description; }
       const sc = (V.townConfig && V.townConfig.scenarioFor) ? V.townConfig.scenarioFor(rec) : { text: rec.scenario || '' };
       $('info-scenario').textContent = sc.text || rec.scenario || '';
       const fw = rec.facing === 'E' || rec.facing === 'W' ? rec.d : rec.w, fd = rec.facing === 'E' || rec.facing === 'W' ? rec.w : rec.d;
@@ -138,8 +139,7 @@
     $('btn-home').onclick = () => rig.home();
     $('btn-labels').onclick = () => actions.toggleLabels(); $('btn-tilt').onclick = () => actions.toggleTilt();
     $('btn-fast').onclick = () => actions.toggleFast();
-    const exp = $('btn-export');
-    exp.onclick = async () => { exp.disabled = true; const o = exp.textContent; exp.textContent = 'Exporting…'; try { const n = await actions.exportGLB(); exp.textContent = 'Saved ' + (n / 1048576).toFixed(1) + ' MB'; } catch (e) { console.error(e); exp.textContent = 'Export failed'; } setTimeout(() => { exp.textContent = o; exp.disabled = false; }, 2200); };
+    // (Export .glb lives in the admin dashboard only: admin/.)
     $('btn-sidebar').onclick = () => { side.classList.toggle('open'); document.body.classList.toggle('side-open', side.classList.contains('open')); document.body.classList.remove('more-open'); setTimeout(() => { actions.resize(); V.syncScrim && V.syncScrim(); }, 0); };
     $('btn-help').onclick = () => { $('help').hidden = !$('help').hidden; if (!$('help').hidden && actions.closeLayers) actions.closeLayers(); document.body.classList.remove('more-open'); V.syncScrim && V.syncScrim(); };
     $('help-close').onclick = () => { $('help').hidden = true; V.syncScrim && V.syncScrim(); };

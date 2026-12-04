@@ -20,7 +20,9 @@
 (function () {
   const V = (window.Village = window.Village || {});
   const L = V.layout;
-  const SEED = 7351;
+  // Tuning from the editable city (data/city.json -> overlay): seed + simple scales/biases on the simulated numbers.
+  const TUNE = Object.assign({ seed: 7351, residentsScale: 1, workersScale: 1, trafficScale: 1, valueBias: 0, happinessBias: 0 }, ((V.CITY || V.CITY_DEFAULT || {}).overlay) || {});
+  const SEED = Math.floor(+TUNE.seed) || 7351;
 
   // ---- layer configuration (colours: creativeitches accents; green/red are never used) ---------------------------
   const GROUPS = [
@@ -294,6 +296,20 @@
       mains: wp.mains, nodes: wp.nodes, hydrants: wp.hydrants };
     const sewer = { facilities: [{ id: 'sewer-plant', label: 'Wastewater plant', ...sewerPlant }], mains: sp2.mains, nodes: sp2.nodes, hydrants: [] };
 
+    // ---- city tuning + per-building overrides (admin dashboard)
+    const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+    const rs = clamp(num(+TUNE.residentsScale, 1), 0, 10), ws = clamp(num(+TUNE.workersScale, 1), 0, 10), ts = clamp(num(+TUNE.trafficScale, 1), 0, 3);
+    const vb = clamp(num(+TUNE.valueBias, 0), -100, 100), hb = clamp(num(+TUNE.happinessBias, 0), -100, 100);
+    if (ts !== 1) { for (const r of roads) r.load = r.load.map((v) => clamp(v * ts, 0.02, 0.99)); for (const h of hotspots) h.load = clamp(h.load * ts, 0, 1); }
+    for (const k in stats) {
+      const s = stats[k], o = (s.rec && s.rec.statOverrides) || {};
+      s.residents = Math.round(s.residents * rs); s.workers = Math.round(s.workers * ws);
+      if (ts !== 1) s.traffic = clamp(s.traffic * ts, 0, 1);
+      s.value = clamp(s.value + vb, 0, 100); s.happiness = clamp(s.happiness + hb, 0, 100);
+      for (const f of ['residents', 'workers']) if (typeof o[f] === 'number' && isFinite(o[f]) && o[f] >= 0) s[f] = Math.round(o[f]);
+      for (const f of ['value', 'happiness']) if (typeof o[f] === 'number' && isFinite(o[f])) s[f] = clamp(o[f], 0, 100);
+      s.daytime = Math.round(s.residents * 0.45 + s.workers + s.trips * 4);
+    }
     let data = { seed: SEED, zones: ZONES, buildings: stats, roads, hotspots, crossings: crossings.map((c) => ({ x: c.x, z: c.z })), power, water, sewer };
     if (typeof provider === 'function') { const out = provider(data, L); if (out) data = out; }
     return (cache = data);
