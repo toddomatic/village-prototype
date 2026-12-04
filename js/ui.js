@@ -134,7 +134,7 @@
       e.preventDefault && 0;
     });
     if (isMobile() || (V.phone && V.phone())) { side.classList.remove('open'); document.body.classList.remove('side-open'); } else { side.classList.add('open'); document.body.classList.add('side-open'); }
-    function refreshVisited() { document.querySelectorAll('.item').forEach((e) => e.classList.toggle('visited', !!(actions.isVisited && actions.isVisited(e.dataset.id)))); const bd = $('info-badge'); const sid = actions.selected(); if (bd) { const v = sid && actions.isVisited(sid); bd.textContent = v ? '✓ Explored' : ''; bd.hidden = !v; } }
+    function refreshVisited() { document.querySelectorAll('.item').forEach((e) => e.classList.toggle('visited', !!(actions.isVisited && actions.isVisited(e.dataset.id)))); const bd = $('info-badge'); const sid = actions.selected(); if (bd) { const v = sid && actions.isVisited(sid); if (!v) { bd.textContent = ''; bd.hidden = true; delete bd.dataset.flashXp; } else { bd.hidden = false; bd.textContent = bd.dataset.flashXp ? ('✓ Explored · +' + bd.dataset.flashXp + ' XP') : '✓ Explored'; } } }
     return { setMode, showInfo, setToggle, setHoverItem, insets, refreshVisited };
   };
 })();

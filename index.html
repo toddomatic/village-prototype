@@ -6,10 +6,10 @@
 <meta name="theme-color" content="#070709">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="village-version" content="4">
+<meta name="village-version" content="5">
 <title>Village Blockout — miniature town prototype</title>
-<script>window.VILLAGE_VERSION = "4";</script>
-<link rel="stylesheet" href="styles.css?v=4">
+<script>window.VILLAGE_VERSION = "5";</script>
+<link rel="stylesheet" href="styles.css?v=5">
 <!-- three.js comes from a CDN via an import map. Local scripts are plain <script> files (not ES modules)
      because Chrome blocks module imports from file:// — this keeps "double-click index.html" working. -->
 <script type="importmap">
@@ -33,9 +33,9 @@
   </div>
   <div class="controls">
     <div class="seg" role="group" aria-label="Rotate view" id="rotate-seg">
-      <button id="btn-rotl" title="Rotate left (Q)" aria-label="Rotate left">⟲</button>
-      <button id="btn-rotr" title="Rotate right (E)" aria-label="Rotate right">⟳</button>
-      <button id="btn-home" title="Reset view (R)" aria-label="Reset view">⌂</button>
+      <button id="btn-rotl" title="Rotate left (Q)" aria-label="Rotate left"><span class="ico" aria-hidden="true">⟲</span><span class="btn-lbl">Rotate ◀</span></button>
+      <button id="btn-rotr" title="Rotate right (E)" aria-label="Rotate right"><span class="ico" aria-hidden="true">⟳</span><span class="btn-lbl">Rotate ▶</span></button>
+      <button id="btn-home" title="Reset view (R)" aria-label="Reset view"><span class="ico" aria-hidden="true">⌂</span><span class="btn-lbl">Reset view</span></button>
     </div>
     <button id="btn-orbit" class="tog" title="Orbit lock — two-finger twist will not rotate (K)" aria-pressed="false">Orbit lock</button>
     <button id="btn-layers" class="tog" title="Data layers (G, or keys 1–8)" aria-pressed="false">Layers<em hidden></em></button>
@@ -43,7 +43,7 @@
     <button id="btn-tilt" class="tog" title="Tilt-shift blur (T)">Tilt-shift</button>
     <button id="btn-fast" class="tog" title="Fast mode: lower resolution for slower GPUs (P)">Fast</button>
     <button id="btn-export" class="glow" title="Download the layout as .glb for Houdini">Export .glb</button>
-    <button id="btn-help" class="icon" title="Controls (?)" aria-label="Controls">?</button>
+    <button id="btn-help" class="icon" title="Controls &amp; help" aria-label="Controls &amp; help"><span class="ico" aria-hidden="true">?</span><span class="btn-lbl">Controls &amp; help</span></button>
   </div>
   <button id="btn-more" class="icon" title="More controls" aria-label="More controls" aria-expanded="false">⋯</button>
 </header>
@@ -110,8 +110,12 @@
   <canvas id="minimap" width="352" height="288" aria-label="Mini-map — click to jump"></canvas>
   <button id="compass" title="Compass — click to reset the view angle" aria-label="Compass: reset view angle"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><g id="needle"><path d="M20 5 L25 21 L20 18 L15 21 Z" class="n"/><path d="M20 35 L25 21 L20 18 L15 21 Z" class="s"/></g><text x="20" y="13.2" text-anchor="middle" id="compass-n">N</text></svg></button>
 </div>
+<div id="activity" hidden>
+  <div class="act-head">Recent activity</div>
+  <ul id="activity-list"></ul>
+</div>
 <div id="hint" hidden></div>
-<div id="toasts" aria-live="polite"></div>
+<div id="toasts" aria-live="polite" role="status"></div>
 <div id="photo-chip" hidden><span id="photo-text"></span><button id="photo-save" class="glow small">Save PNG</button><button id="photo-exit" class="ghost">Exit</button></div>
 
 <div id="scrim" hidden></div>
@@ -121,7 +125,7 @@
   <div class="sheet-handle" aria-hidden="true"></div>
   <button id="help-close" class="x" aria-label="Close">×</button>
   <h2>Controls</h2>
-  <dl>
+  <dl class="help-keys">
     <dt>Drag</dt><dd>Pan (mouse or touch)</dd>
     <dt>Right-drag · Shift-drag</dt><dd>Orbit freely (isometric only)</dd>
     <dt>Pinch · double-tap</dt><dd>Zoom (centred on the pinch); double-tap zooms in. One-finger drag pans</dd>
@@ -139,6 +143,18 @@
     <dt>N · Space</dt><dd>Sky &amp; weather panel · pause / resume the living town</dd>
     <dt>J · M · O</dt><dd>Quests &amp; progress · sound on/off · photo mode</dd>
     <dt>Esc</dt><dd>Close panel / deselect / leave photo mode</dd>
+  </dl>
+  <dl class="help-touch">
+    <dt>Drag</dt><dd>Pan the map with one finger</dd>
+    <dt>Pinch</dt><dd>Zoom, centred on the pinch</dd>
+    <dt>Double-tap</dt><dd>Zoom in</dd>
+    <dt>Two-finger twist</dt><dd>Orbit in isometric view, only after a clear ~15° turn. Turn on Orbit lock to disable</dd>
+    <dt>Tap a building</dt><dd>Open its card and fly the camera there</dd>
+    <dt>⋯ menu</dt><dd>Rotate, reset the view, layers, labels and more</dd>
+    <dt>☰ list</dt><dd>Search and jump to a business</dd>
+    <dt>Stats pill</dt><dd>Town numbers; tap for recent activity</dd>
+    <dt>Dock</dt><dd>Quests, sky &amp; weather, living town, sound, photo</dd>
+    <dt>Swipe down or ×</dt><dd>Close a sheet</dd>
   </dl>
 </div>
 
@@ -161,7 +177,7 @@
   const files = ['layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'town-config', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
   for (const f of files) {
     await new Promise((resolve, reject) => {
-      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '4'); s.async = false;
+      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '5'); s.async = false;
       s.onload = resolve; s.onerror = () => reject(new Error('Failed to load js/' + f + '.js'));
       document.head.appendChild(s);
     }).catch((err) => { text.textContent = String(err.message); throw err; });

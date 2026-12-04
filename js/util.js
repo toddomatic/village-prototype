@@ -94,9 +94,10 @@
   /** Narrow phones (portrait ≤600px) and short landscape phones. Desktop layout is unchanged outside this query. */
   V.PHONE_MQ = '(max-width: 600px), (max-height: 500px) and (orientation: landscape)';
   V.phone = function () { return window.matchMedia(V.PHONE_MQ).matches; };
+  V.touchy = function () { return (navigator.maxTouchPoints || 0) > 0 || window.matchMedia('(pointer: coarse)').matches || V.phone(); };
   V.watchPhone = function (fn) {
     const mq = window.matchMedia(V.PHONE_MQ);
-    const go = () => { document.body.classList.toggle('phone', mq.matches); document.body.classList.toggle('landscape-phone', mq.matches && window.matchMedia('(orientation: landscape)').matches); fn && fn(mq.matches); };
+    const go = () => { document.body.classList.toggle('phone', mq.matches); document.body.classList.toggle('landscape-phone', mq.matches && window.matchMedia('(orientation: landscape)').matches); document.body.classList.toggle('touch', V.touchy()); fn && fn(mq.matches); };
     mq.addEventListener('change', go); window.addEventListener('resize', go); window.addEventListener('orientationchange', go); go();
     return mq;
   };
@@ -107,5 +108,6 @@
     const vis = (id) => { const e = document.getElementById(id); return e && !e.hidden; };
     const side = document.getElementById('sidebar');
     s.hidden = !(vis('layers') || vis('sky') || vis('quests') || vis('help') || vis('info') || document.body.classList.contains('more-open') || (side && side.classList.contains('open')));
+    const app = window.VillageApp; if (app && app.hud && app.hud.placeLane) app.hud.placeLane();
   };
 })();

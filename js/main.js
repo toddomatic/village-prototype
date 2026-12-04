@@ -247,16 +247,24 @@
     if (id && opts.fly !== false) focus(id);
     wake();
   }
-  /** First time a building is opened it lights up: XP, a toast, a chime, and the quest path restarts from there. */
+  /** First time a building is opened it lights up: XP, a chime, the sheet badge, and the quest path restarts from there. */
   function exploreBuilding(id) {
-    const before = progress.level().index;
+    const before = progress.level().index, prevCount = progress.count();
     if (!progress.visit(id)) return;
     quests.notifyVisit(id); sound.visit();
-    const r = recs[id], lv = progress.level(), line = cfg.copy.visit[progress.count() % cfg.copy.visit.length];
-    hud.toast(`<b>${r.name}</b> explored <em>+${progress.xpOf(id)} XP</em><small>${line} ${progress.count()} of ${progress.total} places so far.</small>`, 'visit');
-    if (lv.index > before) setTimeout(() => hud.toast(`<b>Level up: ${lv.title}</b><small>${lv.xp} XP and counting.</small>`, 'quest'), 700);
-    if (progress.count() === progress.total) setTimeout(() => hud.toast(`<b>${cfg.copy.allVisited}</b>`, 'quest', 6500), 1500);
-    if (hud) hud.drawMap(true); ui.refreshVisited();
+    const r = recs[id], lv = progress.level(), xp = progress.xpOf(id);
+    const line = cfg.copy.visit[progress.count() % cfg.copy.visit.length];
+    ui.refreshVisited();
+    if (hud) {
+      hud.refreshStats();
+      hud.pulseXP(prevCount, progress.count(), progress.total);
+      hud.flashBadge(xp);
+      // Visit stays in the activity log + sheet badge; the lane is skipped while the info sheet is open.
+      hud.notify({ kind: 'visit', title: r.name, xp, detail: line + ' ' + progress.count() + ' of ' + progress.total + ' places so far.' });
+      if (lv.index > before) { hud.pulseLevel(); hud.notify({ kind: 'level', title: lv.title, detail: lv.xp + ' XP and counting.' }); }
+      if (progress.count() === progress.total) hud.notify({ kind: 'quest', title: cfg.copy.allVisited, ms: 3500 });
+      hud.drawMap(true);
+    }
   }
   function focus(id) {
     const rec = recs[id]; if (!rec) return;
@@ -290,7 +298,7 @@
   });
 
   quests = V.createQuests({ scene, recs, progress, env, overlays, cfg, wake: () => wake(),
-    notify: (qd) => { sound.quest(); hud.toast(`<b>Quest complete: ${qd.title}</b> <em>+${qd.xp} XP</em><small>${qd.done}</small>`, 'quest', 6000); } });
+    notify: (qd) => { sound.quest(); hud.notify({ kind: 'quest', title: qd.title, xp: qd.xp, detail: qd.done, ms: 2800 }); } });
   function savePhoto() { render(false); canvas.toBlob((b) => { if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'maplewood-photo.png'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800); }, 'image/png'); }
   function setLife(on) { life.setEnabled(on); hud.setLifeBtn(); wake(); }
   hud = V.createHUD({ recs, rig, env, life, overlays, progress, quests, sound, cfg,
