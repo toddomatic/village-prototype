@@ -28,11 +28,289 @@
     const { recs, rig, env, life, overlays, progress, quests, sound, actions } = o, cfg = o.cfg || V.townConfig.data, L = V.layout;
     const D = V.overlayData;
 
-    // ---- toasts -------------------------------------------------------------------------------------------------------
-    function toast(html, kind, ms) {
-      const t = el('div', 'toast ' + (kind || ''), html); $('toasts').appendChild(t); requestAnimationFrame(() => t.classList.add('in'));
-      setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 450); }, ms || 4200); while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+    // ---- notifications: one-line lane under the top chrome, queued, never stacked -----------------
+    const ICONS = { visit: '✓', quest: '✦', level: '★', info: '◐', pause: '❚❚', reset: '↺' };
+    const activityLog = [];
+    let toastQueue = [], toastCurrent = null, toastTimer = 0, xpAnim = 0;
+
+    function visibleEl(e) {
+      if (!e || e.hidden) return false;
+      const s = getComputedStyle(e);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+      const r = e.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
     }
+    function rectOf(e) { return e.getBoundingClientRect(); }
+    function overlaps(a, b, pad) {
+      pad = pad || 0;
+      return a.left < b.right - pad && a.right > b.left + pad && a.top < b.bottom - pad && a.bottom > b.top + pad;
+    }
+    function chromeBlockers() {
+      const list = [];
+      const add = (e) => { if (visibleEl(e)) list.push(rectOf(e)); };
+      add($('topbar')); add($('stats-pill')); add($('statsbar')); add($('activity'));
+      if (document.body.classList.contains('more-open')) add(document.querySelector('#topbar .controls'));
+      ['info', 'layers', 'sky', 'quests', 'help', 'quest', 'dock'].forEach((id) => add($(id)));
+      const side = $('sidebar'); if (side && side.classList.contains('open')) add(side);
+      return list;
+    }
+    let placing = false;
+    function placeLane() {
+      if (placing) return;
+      const lane = $('toasts'); if (!lane) return;
+      placing = true;
+      try {
+      const chip = lane.querySelector('.toast');
+      const vw = innerWidth, vh = innerHeight, pad = 8;
+      const sat = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
+      let topMin = Math.max(pad, sat + pad);
+      for (const sel of ['#topbar', '#stats-pill', '#statsbar', '#activity']) {
+        const e = document.querySelector(sel);
+        if (visibleEl(e) && !(sel === '#stats-pill' && e.classList.contains('lane-docked'))) {
+          topMin = Math.max(topMin, rectOf(e).bottom + pad);
+        }
+      }
+      if (document.body.classList.contains('more-open')) {
+        const c = document.querySelector('#topbar .controls');
+        if (visibleEl(c)) topMin = Math.max(topMin, rectOf(c).bottom + pad);
+      }
+      // Measure the chip; fall back to a compact one-line size.
+      const cw = Math.min(chip ? Math.max(chip.offsetWidth, 160) : 280, vw - 16);
+      const ch = chip ? Math.max(chip.offsetHeight, 32) : 36;
+      const at = (top, sx) => ({ left: vw / 2 - cw / 2 + sx, right: vw / 2 + cw / 2 + sx, top, bottom: top + ch, width: cw, height: ch });
+      const blockers = chromeBlockers();
+      const hits = (r) => blockers.filter((b) => overlaps(r, b, 1));
+      let top = topMin, shiftX = 0, docked = false;
+      let h = hits(at(top, 0));
+      if (h.length) {
+        const below = Math.max(top, ...h.map((b) => b.bottom + pad));
+        if (below + ch <= vh * 0.36 && hits(at(below, 0)).length === 0) {
+          top = below;
+        } else {
+          const sheets = h.filter((b) => b.bottom >= vh - 8);
+          if (sheets.length) {
+            const above = Math.min(...sheets.map((b) => b.top - pad - ch));
+            if (above >= sat + pad && hits(at(Math.max(topMin, above) === above ? above : topMin, 0)).length === 0 && above + ch <= vh * 0.4) {
+              top = above;
+            } else if (visibleEl($('stats-pill')) && !document.body.classList.contains('stats-open')) {
+              // Landscape / tight gap: borrow the pill's slot so we never sit on a sheet.
+              docked = true;
+              const pr = rectOf($('stats-pill'));
+              top = pr.top; shiftX = 0;
+            }
+          } else {
+            // Side panels (help, layers, sidebar): shift horizontally to a gap.
+            const mid = vw / 2;
+            const leftBound = Math.max(pad, ...h.filter((b) => b.left < mid).map((b) => b.right + pad));
+            const rightBound = Math.min(vw - pad, ...h.filter((b) => b.right > mid).map((b) => b.left - pad));
+            const tryLeft = leftBound + cw / 2 - mid;
+            const tryRight = rightBound - cw / 2 - mid;
+            if (leftBound + cw <= vw - pad && hits(at(top, tryLeft)).length === 0) shiftX = tryLeft;
+            else if (rightBound - cw >= pad && hits(at(top, tryRight)).length === 0) shiftX = tryRight;
+            else if (below + ch < vh * 0.4) top = below;
+          }
+        }
+      }
+      // Keep the chip fully above any bottom sheet (so it never covers info / layers / quests).
+      const allBlockers = chromeBlockers();
+      const bottomSheets = allBlockers.filter((b) => b.bottom >= vh - 8);
+      const topbarEl = $('topbar');
+      const floor = (visibleEl(topbarEl) ? rectOf(topbarEl).bottom : sat) + 2;
+      if (bottomSheets.length) {
+        const cap = Math.min.apply(null, bottomSheets.map((b) => b.top)) - 1;
+        if (cap - ch >= floor) {
+          top = Math.min(Math.max(top, floor), cap - ch);
+          const pill = $('stats-pill');
+          if (visibleEl(pill) && !document.body.classList.contains('stats-open') && overlaps(at(top, shiftX), rectOf(pill), 1)) docked = true;
+        } else if (visibleEl($('stats-pill')) && !document.body.classList.contains('stats-open')) {
+          docked = true;
+          top = floor; // never climb into the top bar
+          shiftX = 0;
+        }
+      }
+      top = Math.max(top, floor);
+      if ($('stats-pill')) $('stats-pill').classList.toggle('lane-docked', !!docked);
+      lane.style.top = Math.max(sat + pad, top) + 'px';
+      lane.style.bottom = 'auto';
+      lane.style.left = '50%';
+      lane.style.transform = 'translateX(' + (shiftX ? 'calc(-50% + ' + Math.round(shiftX) + 'px)' : '-50%') + ')';
+      const ready = !chip || chip.offsetWidth >= 8;
+      top = Math.max(sat + pad, top);
+      lane.style.top = top + 'px';
+      // After layout (and any chip transform), push fully below the top bar.
+      if (chip && visibleEl(topbarEl)) {
+        const tr = chip.getBoundingClientRect(), br = rectOf(topbarEl);
+        if (tr.top < br.bottom - 1) {
+          top += (br.bottom + 2) - tr.top;
+          lane.style.top = top + 'px';
+        }
+      }
+      const pill = $('stats-pill');
+      if (chip && visibleEl(pill) && !document.body.classList.contains('stats-open') && overlaps(chip.getBoundingClientRect(), rectOf(pill), 1)) {
+        docked = true;
+        pill.classList.add('lane-docked');
+      }
+      if ($('stats-pill')) $('stats-pill').classList.toggle('lane-docked', !!docked);
+      const blockersNow = chromeBlockers();
+      const finalHits = (chip && ready) ? blockersNow.filter((b) => overlaps(chip.getBoundingClientRect(), b, 1)) : [];
+      lane.style.visibility = (ready && finalHits.length) ? 'hidden' : '';
+      placeActivity();
+      } finally { placing = false; }
+    }
+    function placeActivity() {
+      const box = $('activity'); if (!box || box.hidden) return;
+      const vw = innerWidth, pad = 8;
+      let top = pad;
+      const pill = $('stats-pill'), bar = $('statsbar');
+      if (visibleEl(bar)) top = Math.max(top, rectOf(bar).bottom + 6);
+      else if (visibleEl(pill) && !pill.classList.contains('lane-docked')) top = Math.max(top, rectOf(pill).bottom + 6);
+      else {
+        const tb = $('topbar'); if (visibleEl(tb)) top = Math.max(top, rectOf(tb).bottom + 6);
+      }
+      box.style.top = top + 'px';
+      box.style.left = '50%';
+      box.style.transform = 'translateX(-50%)';
+      box.style.width = Math.min(360, vw - 16) + 'px';
+    }
+    function chipText(item) {
+      if (item.line) return item.line;
+      if (item.kind === 'visit') return 'Explored ' + item.title + (item.xp ? ' · +' + item.xp + ' XP' : '');
+      if (item.kind === 'level') return 'Level up — ' + String(item.title || '').replace(/^(level up[—:-]\s*)+/i, '');
+      if (item.kind === 'quest') {
+        const core = String(item.title || '').replace(/^(quest complete:\s*)+/i, '').trim();
+        return 'Quest complete: ' + core + (item.xp ? ' · +' + item.xp + ' XP' : '');
+      }
+      return item.title || item.detail || '';
+    }
+    function addLog(item) {
+      activityLog.unshift({ at: Date.now(), kind: item.kind || 'info', icon: item.icon || ICONS[item.kind] || '✦', title: chipText(item), detail: item.detail || '' });
+      if (activityLog.length > 24) activityLog.pop();
+      renderActivity();
+    }
+    function renderActivity() {
+      const list = $('activity-list'); if (!list) return;
+      list.innerHTML = '';
+      if (!activityLog.length) {
+        const li = el('li', 'empty', 'Nothing yet. Wander the town and your finds will land here.');
+        list.appendChild(li);
+      } else {
+        activityLog.forEach((row) => {
+          const li = el('li', 'act-' + row.kind, `<i>${row.icon}</i><span><b>${row.title}</b>${row.detail ? '<small>' + row.detail + '</small>' : ''}</span>`);
+          list.appendChild(li);
+        });
+      }
+      const foot = $('activity-foot');
+      if (foot) foot.style.display = (V.phone && V.phone()) ? '' : '';
+      placeActivity();
+    }
+    function setActivityOpen(on) {
+      const box = $('activity'); if (!box) return;
+      const phone = V.phone && V.phone();
+      if (phone) on = !!document.body.classList.contains('stats-open');
+      box.hidden = !on;
+      document.body.classList.toggle('activity-open', on && !phone);
+      if (on) { renderActivity(); placeActivity(); }
+      placeLane();
+    }
+    function pulseXP(fromCount, toCount, total) {
+      const pill = $('pill-xp'), st = $('st-explored'), bar = $('st-xp'), wrap = $('stats-pill');
+      [bar, wrap, pill, st].forEach((n) => { if (n) { n.classList.remove('pulse-xp'); void n.offsetWidth; n.classList.add('pulse-xp'); } });
+      const fmtPill = (n) => n + '/' + total;
+      const fmtBar = (n) => n + ' / ' + total;
+      const t0 = performance.now(); cancelAnimationFrame(xpAnim);
+      const tick = (now) => {
+        const k = Math.min(1, (now - t0) / 550);
+        const v = Math.round(fromCount + (toCount - fromCount) * k);
+        if (pill) pill.textContent = fmtPill(v);
+        if (st) st.textContent = fmtBar(v);
+        if (k < 1) xpAnim = requestAnimationFrame(tick);
+      };
+      xpAnim = requestAnimationFrame(tick);
+      setTimeout(() => { [bar, wrap, pill, st].forEach((n) => n && n.classList.remove('pulse-xp')); }, 1200);
+    }
+    function pulseLevel() {
+      const wrap = $('stats-pill'), bar = $('st-xp'), lv = $('st-level');
+      [wrap, bar, lv].forEach((n) => { if (n) { n.classList.remove('level-up'); void n.offsetWidth; n.classList.add('level-up'); } });
+      setTimeout(() => { [wrap, bar, lv].forEach((n) => n && n.classList.remove('level-up')); }, 1600);
+    }
+    function flashBadge(xp) {
+      const bd = $('info-badge'); if (!bd) return;
+      bd.hidden = false; bd.classList.add('fresh');
+      if (xp) { bd.dataset.flashXp = String(xp); bd.textContent = '✓ Explored · +' + xp + ' XP'; }
+      else bd.textContent = '✓ Explored';
+      setTimeout(() => {
+        if (!bd.isConnected) return;
+        delete bd.dataset.flashXp; bd.classList.remove('fresh');
+        if (bd.textContent.indexOf('Explored') >= 0) bd.textContent = '✓ Explored';
+      }, 2500);
+    }
+    function clearToasts() {
+      clearTimeout(toastTimer); toastTimer = 0; toastQueue = []; toastCurrent = null;
+      const lane = $('toasts');
+      if (lane) { lane.innerHTML = ''; lane.style.visibility = ''; }
+      if ($('stats-pill')) $('stats-pill').classList.remove('lane-docked');
+    }
+    function dismissChip() {
+
+      clearTimeout(toastTimer); toastTimer = 0;
+      const lane = $('toasts'); const t = toastCurrent && toastCurrent.el;
+      toastCurrent = null;
+      if ($('stats-pill')) $('stats-pill').classList.remove('lane-docked');
+      if (t) {
+        t.classList.remove('in');
+        setTimeout(() => { t.remove(); pumpToast(); placeLane(); }, 280);
+      } else pumpToast();
+    }
+    function pumpToast() {
+      if (toastCurrent) return;
+      const item = toastQueue.shift();
+      if (!item) { placeLane(); return; }
+      const lane = $('toasts'); if (!lane) return;
+      lane.innerHTML = '';
+      const t = el('button', 'toast ' + (item.kind || 'info'), `<i>${item.icon || ICONS[item.kind] || '✦'}</i><span>${chipText(item)}</span>`);
+      t.type = 'button'; t.setAttribute('aria-label', 'Dismiss notification');
+      lane.appendChild(t);
+      item.el = t; toastCurrent = item;
+      let startX = 0, dx = 0, swiping = false;
+      const onDown = (e) => { swiping = true; startX = (e.touches ? e.touches[0].clientX : e.clientX); dx = 0; t.setPointerCapture && e.pointerId && t.setPointerCapture(e.pointerId); };
+      const onMove = (e) => { if (!swiping) return; const x = (e.touches ? e.touches[0].clientX : e.clientX); dx = x - startX; t.style.transition = 'none'; t.style.transform = 'translateX(' + dx + 'px)'; t.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / 140)); };
+      const onUp = () => {
+        if (!swiping) return; swiping = false; t.style.transition = '';
+        if (Math.abs(dx) > 56) dismissChip();
+        else { t.style.transform = ''; t.style.opacity = ''; dismissChip(); }
+      };
+      t.addEventListener('pointerdown', onDown);
+      t.addEventListener('pointermove', onMove);
+      t.addEventListener('pointerup', onUp);
+      t.addEventListener('pointercancel', () => { swiping = false; t.style.transform = ''; t.style.opacity = ''; });
+      requestAnimationFrame(() => { t.classList.add('in'); placeLane(); requestAnimationFrame(placeLane); });
+      setTimeout(placeLane, 50);
+      toastTimer = setTimeout(dismissChip, item.ms || 2500);
+    }
+    function notify(opts) {
+      const item = Object.assign({ kind: 'info', ms: 2500 }, opts || {});
+      if (!item.icon) item.icon = ICONS[item.kind] || '✦';
+      addLog(item);
+      const skipLane = item.silent || item.kind === 'visit';
+      if (!skipLane) { toastQueue.push(item); pumpToast(); }
+      else placeLane();
+      return item;
+    }
+    /** Back-compat: html string + kind + duration. */
+    function toast(html, kind, ms) {
+      if (html && typeof html === 'object') return notify(html);
+      const tmp = document.createElement('div'); tmp.innerHTML = html == null ? '' : String(html);
+      const title = (tmp.querySelector('b') && tmp.querySelector('b').textContent) || (tmp.textContent || '').trim();
+      const em = tmp.querySelector('em'); const small = tmp.querySelector('small');
+      const xp = em ? parseInt(em.textContent.replace(/[^\d]/g, ''), 10) : 0;
+      let k = kind || 'info';
+      if (!kind && /paused the living town/i.test(title)) k = 'pause';
+      if (!kind && /progress cleared/i.test(title)) k = 'reset';
+      if (!kind && /level up/i.test(title)) k = 'level';
+      return notify({ kind: k, title, xp: xp || undefined, detail: small ? small.textContent.trim() : '', ms: ms || 2500 });
+    }
+    window.addEventListener('resize', () => { placeLane(); placeActivity(); });
+    window.addEventListener('orientationchange', () => setTimeout(() => { placeLane(); placeActivity(); }, 60));
 
     // ---- stats bar ---------------------------------------------------------------------------------------------------------
     let prev = {};
@@ -104,6 +382,11 @@
       QP.innerHTML = ''; ensureHandle(QP);
       const head = el('div', 'ph', `<h2>Quests &amp; progress</h2><span>${lv.title} · ${lv.xp} XP${lv.to ? ' · next at ' + lv.to : ''}</span>`); const x = el('button', 'x', '×'); x.onclick = () => openPop('quests', false); head.appendChild(x); QP.appendChild(head);
       const pr = el('div', 'prog', `<div><b>${s.explored}</b> of ${s.total} places explored</div><i class="bar"><u style="width:${Math.round(s.explored / s.total * 100)}%"></u></i>`); QP.appendChild(pr);
+      if (activityLog.length) {
+        const rec = el('div', 'act-mini'); rec.appendChild(el('h3', '', 'Recent activity'));
+        activityLog.slice(0, 5).forEach((row) => rec.appendChild(el('div', 'act-row', `<i>${row.icon}</i><span>${row.title}</span>`)));
+        QP.appendChild(rec);
+      }
       const list = el('div', 'qlist');
       for (const it of st.list) {
         const row = el('div', 'qrow' + (it.done ? ' done' : '') + (it.active ? ' active' : ''), `<i>${it.done ? '✓' : it.active ? '✦' : '○'}</i><span><b>${it.q.title}</b><small>${it.done ? it.q.done : it.q.intro}</small></span><em>+${it.q.xp}</em>`);
@@ -115,7 +398,7 @@
       rs.onclick = () => { if (!armed) { armed = 1; rs.textContent = 'Really reset?'; rs.classList.add('warn'); setTimeout(() => { armed = 0; rs.textContent = 'Reset progress'; rs.classList.remove('warn'); }, 3500); } else { armed = 0; progress.reset(); quests.reset(); toast('Progress cleared. Fresh start, Maplewood is all yours again.', ''); renderQuests(); } };
       foot.append(msg, rs); QP.appendChild(foot);
     }
-    $('btn-quests').onclick = () => openPop('quests'); $('btn-sky').onclick = () => openPop('sky'); $('st-time').onclick = () => openPop('sky'); $('st-xp').onclick = () => openPop('quests');
+    $('btn-quests').onclick = () => openPop('quests'); $('btn-sky').onclick = () => openPop('sky'); $('st-time').onclick = () => openPop('sky'); $('st-xp').onclick = () => { if (V.phone && V.phone()) { $('stats-pill') && $('stats-pill').click(); } else { const on = $('activity') && $('activity').hidden; setActivityOpen(on); } };
 
     // ---- quest banner -----------------------------------------------------------------------------------------------------------
     let questDismissed = null;
@@ -203,16 +486,26 @@
     $('photo-save').onclick = () => { sound.shutter(); actions.savePhoto(); };
     function closeAll() {
       openPop('sky', false); openPop('quests', false); overlays.setPanel && overlays.setPanel(false); $('help').hidden = true;
-      document.body.classList.remove('more-open', 'stats-open');
+      document.body.classList.remove('more-open', 'stats-open', 'activity-open');
+      if ($('stats-pill')) $('stats-pill').classList.remove('lane-docked');
+      if ($('activity') && !(V.phone && V.phone() && document.body.classList.contains('stats-open'))) $('activity').hidden = true;
       if (V.phone && V.phone()) { const side = $('sidebar'); if (side) { side.classList.remove('open'); document.body.classList.remove('side-open'); } }
-      V.syncScrim && V.syncScrim();
+      V.syncScrim && V.syncScrim(); placeLane();
     }
     if ($('scrim')) $('scrim').onclick = () => closeAll();
     if ($('stats-pill')) $('stats-pill').onclick = () => {
       const on = !document.body.classList.contains('stats-open');
       document.body.classList.toggle('stats-open', on);
       $('stats-pill').setAttribute('aria-expanded', String(on));
+      setActivityOpen(on);
     };
+    if ($('activity')) {
+      const go = el('button', 'ghost act-link', 'Quests & progress');
+      go.onclick = (e) => { e.stopPropagation(); setActivityOpen(false); openPop('quests', true); };
+      const foot = el('div', 'act-foot'); foot.id = 'activity-foot'; foot.appendChild(go);
+      $('activity').appendChild(foot);
+      renderActivity();
+    }
 
     function ensureHandle(node) {
       if (!node || node.querySelector('.sheet-handle')) return;
@@ -253,10 +546,10 @@
       const k = e.key.toLowerCase();
       if (k === 'n') openPop('sky'); else if (k === 'j') openPop('quests'); else if (k === 'm') $('btn-sound').click(); else if (k === 'o') setPhoto(!photoOn);
       else if (k === ' ' && e.target.tagName !== 'BUTTON' && e.target.type !== 'checkbox') { actions.setLife(!life.enabled()); e.preventDefault(); }
-      else if (k === 'escape') { if (photoOn) setPhoto(false); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open')) closeAll(); }
+      else if (k === 'escape') { if (photoOn) setPhoto(false); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open') || document.body.classList.contains('activity-open')) closeAll(); }
     });
 
     refreshStats(); renderBanner(); setLifeBtn();
-    return { toast, refreshStats, drawMap, setLifeBtn, setSoundBtn, setPhoto, isPhoto: () => photoOn, renderSky, renderQuests, openPop, closeAll, fmtHour, dismissQuest: () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; } };
+    return { toast, notify, pulseXP, pulseLevel, flashBadge, placeLane, clearToasts, activityLog: () => activityLog.slice(), setActivityOpen, refreshStats, drawMap, setLifeBtn, setSoundBtn, setPhoto, isPhoto: () => photoOn, renderSky, renderQuests, openPop, closeAll, fmtHour, dismissQuest: () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; } };
   };
 })();

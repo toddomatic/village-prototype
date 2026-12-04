@@ -1,4 +1,4 @@
-# Village Blockout — miniature town prototype (v4)
+# Village Blockout — miniature town prototype (v5)
 
 A playable three.js blockout of a fictional, **generic** small town (a rebuild of the old eLearning "village" map with all
 brand names removed). It is a working study for a future realistic, modular, miniature 3D town that can be reused in web
@@ -293,7 +293,7 @@ Headless Chrome + SwiftShader (CPU rasteriser), 1280×720, `node tools/perf.mjs 
 
 Budget (≤ 200 calls, ≤ 120k triangles) holds in every case. Idle frames: **0** with Life paused and no animated layer; Life on or the Traffic layer on render continuously
 (SwiftShader manages ~8–11 fps for that at the lowest resolution, which says nothing about a GPU). If the always-on town cannot keep ~30 fps even at minimum resolution, it
-pauses itself with a toast. Load-to-first-frame ≈3.4–3.9 s here (v2 ≈3.4 s): the extra modules are small, shaders for fog/night/snow compile once.
+pauses itself with a slim notification chip. Load-to-first-frame ≈3.4–3.9 s here (v2 ≈3.4 s): the extra modules are small, shaders for fog/night/snow compile once.
 
 
 ---
@@ -313,6 +313,26 @@ Todd tried v3 on an iPhone in portrait (~390px, Safari). The stats bar overflowe
 
 **Gestures:** one-finger drag pans; two-finger pinch zooms about the midpoint; two-finger twist orbits only after ~15° with little scale change, then that choice is locked. Orbit lock turns twist off. Top-down is pan + pinch-zoom only. Double-tap zooms in.
 
-Asset URLs are cache-busted with `?v=4`. `window.VILLAGE_VERSION === "4"`.
+Asset URLs are cache-busted with `?v=5`. `window.VILLAGE_VERSION === "5"`.
 
 `node tools/verify.mjs` now also boots an iPhone 14 viewport, checks for overflow / overlapping text, and drives pinch and twist through CDP `Input.dispatchTouchEvent`.
+
+
+---
+
+# v5 — notifications that stay out of the way
+
+Toasts used to float mid-screen (on phones, just above the dock) and covered the building info sheet — the name, the Explored badge and Town Data.
+
+They are now a **single compact chip** in a notification lane anchored under the stats pill / stats bar:
+
+- One line: icon + `Explored Signal Wireless · +100 XP` (or quest complete, level-up, a gentle pause note, …). Auto-dismisses in about 2.5s; tap or swipe to dismiss early.
+- Queued, never stacked. The lane itself ignores pointer events; only the chip is clickable.
+- The lane is positioned in JS so it never covers an open sheet, panel or menu, never sits in the middle of the screen, and respects safe-area insets.
+- Exploring a building no longer uses a popup for that fact: the info sheet already has a `✓ Explored` badge (it flashes `· +XP` briefly), and the stats pill / XP number does a short glow and count-up. Level-ups pulse the pill.
+- Tap the stats pill (phone) or the XP cell (desktop) for a **Recent activity** log, so the warmer copy is not lost. The Quests panel also lists the latest finds.
+
+`node tools/verify.mjs` now also checks bounding-rect overlap between toasts and open sheets/panels/menus on iPhone 14 portrait, landscape, and desktop.
+
+On a phone the ⋯ menu spells out **Rotate ◀**, **Rotate ▶**, **Reset view**, and **Controls & help** (instead of tiny unlabeled icons). The help sheet lists touch gestures on a touch device, and keyboard shortcuts on a desktop.
+

@@ -20,6 +20,39 @@ const load = async () => { await page.goto('file://' + path.join(ROOT, 'index.ht
 const settle = (ms = 700) => page.waitForTimeout(ms);
 const shot = async (n) => { await settle(900); await page.screenshot({ path: path.join(SHOTS, n + '.png') }); };
 const snap = () => ev(() => { const r = window.VillageApp.rig; return { x: r.t.x, z: r.t.z, zoom: r.t.zoom, az: r.t.az, sAz: r.s.az, el: r.s.el, mode: r.mode }; });
+const laneReportFn = () => {
+  const lane = document.getElementById('toasts');
+  const toast = lane && lane.querySelector('.toast');
+  const cs = toast && getComputedStyle(toast);
+  const laneCs = lane && getComputedStyle(lane);
+  const hidden = !toast || !cs || cs.display === 'none' || cs.visibility === 'hidden' || (laneCs && laneCs.visibility === 'hidden');
+  const tr = toast ? toast.getBoundingClientRect() : null;
+  const midY = tr ? (tr.top + tr.height / 2) / innerHeight : 0;
+  const sels = ['#info', '#layers', '#sky', '#quests', '#help', '#quest', '#topbar', '#statsbar', '#stats-pill', '#activity', '#dock', '#sidebar'];
+  if (document.body.classList.contains('more-open')) sels.push('#topbar .controls');
+  const overlaps = [];
+  if (!hidden) {
+    for (const sel of sels) {
+      const e = sel === '#sidebar' ? document.querySelector('#sidebar.open') : document.querySelector(sel);
+      if (!e || e.hidden) continue;
+      const s = getComputedStyle(e);
+      if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      if (tr.left < r.right - 1 && tr.right > r.left + 1 && tr.top < r.bottom - 1 && tr.bottom > r.top + 1) overlaps.push(sel);
+    }
+  }
+  return {
+    showing: !hidden,
+    text: toast && !hidden ? toast.textContent.trim() : '',
+    midScreen: !hidden && midY > 0.42 && midY < 0.75,
+    topFrac: +midY.toFixed(3),
+    toast: hidden ? null : { t: +tr.top.toFixed(1), b: +tr.bottom.toFixed(1), h: +tr.height.toFixed(1), l: +tr.left.toFixed(1), r: +tr.right.toFixed(1) },
+    overlaps,
+    vh: innerHeight,
+    oneLine: hidden || tr.height <= 48,
+  };
+};
 
 await load();
 check('no sleeping bug: app booted', await ev(() => !!window.VillageApp.overlays && !!window.VillageApp.env && !!window.VillageApp.life && !!window.VillageApp.progress));
@@ -126,7 +159,12 @@ await ev(() => { window.VillageApp.progress.reset(); window.VillageApp.rig.home(
 check('starts with nothing visited', (await ev(() => window.VillageApp.progress.count())) === 0 && /0 \/ \d+/.test(await ev(() => document.getElementById('st-explored').textContent)));
 check('quest banner shows "Find the bank"', await ev(() => !document.getElementById('quest').hidden && /Find the bank/.test(document.getElementById('q-title').textContent)));
 const bp = await ev(() => window.VillageApp.screenPos('credit-union')); await page.mouse.click(bp[0], bp[1]); await settle(1200);
-check('clicking a building marks it visited (+1 and a toast)', (await ev(() => window.VillageApp.progress.count())) === 1 && (await page.locator('.toast').count()) >= 1);
+check('clicking a building marks it visited', (await ev(() => window.VillageApp.progress.count())) === 1);
+check('explored state is on the info badge, not a covering popup', await ev(() => { const b = document.getElementById('info-badge'); return b && !b.hidden && /Explored/.test(b.textContent); }));
+check('visit is kept in the activity log', await ev(() => (window.VillageApp.hud.activityLog() || []).some((r) => /Explored/.test(r.title) && /credit|union|bank/i.test(r.title + r.detail))));
+const deskVisit = await ev(laneReportFn);
+check('desktop: visit/quest toast does not overlap the info sheet or chrome', deskVisit.overlaps.length === 0 && !deskVisit.midScreen, deskVisit);
+check('desktop: visible toast stays a compact one-line chip', !deskVisit.showing || deskVisit.oneLine, deskVisit);
 check('"Find the bank" completes when the credit union is visited', await ev(() => !!window.VillageApp.progress.store().quests.bank));
 check('next quest becomes active', await ev(() => /Meet three locals/.test(document.getElementById('q-title').textContent)));
 await shot('14-visited');
@@ -157,7 +195,29 @@ check('sound is armed (waits for the first click)', (await ev(() => window.Villa
 await page.mouse.click(700, 300); await settle(500); const s1 = await ev(() => window.VillageApp.sound.status()); check('first click starts the ambience', s1 === 'on' || s1 === 'unavailable', s1);
 await page.keyboard.press('m'); await settle(200); check('M toggles mute', (await ev(() => window.VillageApp.sound.status())) === 'muted' || s1 === 'unavailable'); await page.keyboard.press('m');
 
-// ---------------------------------------------------------------- v4: iPhone 14 layout + touch gestures
+// ---------------------------------------------------------------- v5 desktop notification lane vs panels
+{
+  await ev(() => { VillageApp.select(null); VillageApp.hud.closeAll(); VillageApp.hud.clearToasts(); VillageApp.hud.notify({ kind: 'pause', title: 'Paused the living town to keep things smooth', ms: 6000 }); VillageApp.hud.placeLane(); });
+  await page.waitForFunction(() => { const l = document.getElementById('toasts'); const t = l && l.querySelector('.toast.in'); return t && getComputedStyle(l).visibility !== 'hidden'; }, null, { timeout: 4000 });
+  const d1 = await ev(laneReportFn);
+  check('desktop: toast sits under the stats bar, not mid-screen', d1.showing && !d1.midScreen && d1.oneLine, d1);
+  check('desktop: bare toast does not overlap chrome', d1.overlaps.length === 0, d1);
+  await ev(() => { VillageApp.select('hotel'); VillageApp.hud.notify({ kind: 'quest', title: 'Quest complete: Night owl', xp: 80, ms: 4000 }); VillageApp.hud.placeLane(); });
+  await settle(250);
+  const d2 = await ev(laneReportFn);
+  check('desktop: toast does not cover the building info panel', d2.overlaps.length === 0 && !d2.midScreen, d2);
+  await ev(() => { VillageApp.select(null); document.getElementById('help').hidden = false; VillageApp.hud.notify({ kind: 'info', title: 'A small note from Maplewood', ms: 4000 }); VillageApp.hud.placeLane(); });
+  await settle(200);
+  const d3 = await ev(laneReportFn);
+  check('desktop: toast does not cover the help panel', d3.overlaps.length === 0 && !d3.midScreen, d3);
+  await ev(() => { document.getElementById('help').hidden = true; VillageApp.overlays.setPanel(true); VillageApp.hud.notify({ kind: 'info', title: 'Layers are ready when you are', ms: 4000 }); VillageApp.hud.placeLane(); });
+  await settle(200);
+  const d4 = await ev(laneReportFn);
+  check('desktop: toast does not cover the layers panel', d4.overlaps.length === 0 && !d4.midScreen, d4);
+  await ev(() => { VillageApp.overlays.setPanel(false); VillageApp.hud.closeAll(); });
+}
+
+// ---------------------------------------------------------------- v5: iPhone 14 layout, touch gestures, notification lane
 {
   await page.close();
   const iPhone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
@@ -174,7 +234,7 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   const msnap = () => mev(() => { const r = window.VillageApp.rig; return { x: r.s.x, z: r.s.z, zoom: r.s.zoom, az: r.s.az, el: r.s.el, mode: r.mode, lock: r.orbitLocked }; });
   await mev(() => { const h = document.getElementById('hint'); if (h) { h.hidden = true; h.classList.remove('show'); } window.VillageApp.setLife(false); window.VillageApp.overlays.clear(); window.VillageApp.rig.home(true); });
   check('mobile: phone breakpoint is active', await mev(() => window.Village.phone() && document.body.classList.contains('phone')));
-  check('mobile: version string is 4', await mev(() => window.VILLAGE_VERSION === '4'));
+  check('mobile: version string is 5', await mev(() => window.VILLAGE_VERSION === '5'));
   const lay = await mev(() => {
     const issues = [];
     for (const sel of ['#topbar', '#stats-pill', '#quest', '#dock', '#mapbox', '#btn-more', '#compass']) {
@@ -203,7 +263,26 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   await mpage.click('#btn-more'); await mpage.waitForTimeout(200);
   check('mobile: more menu opens', await mev(() => document.body.classList.contains('more-open')));
   check('mobile: rotate/home live in the more tray', await mev(() => { const r = document.getElementById('btn-home').getBoundingClientRect(); return r.width > 0 && r.height >= 44; }));
-  await mev(() => { document.body.classList.remove('more-open'); Village.syncScrim(); });
+  const moreLabs = await mev(() => ({
+    rotl: document.getElementById('btn-rotl').innerText.replace(/\s+/g, ' ').trim(),
+    rotr: document.getElementById('btn-rotr').innerText.replace(/\s+/g, ' ').trim(),
+    home: document.getElementById('btn-home').innerText.replace(/\s+/g, ' ').trim(),
+    help: document.getElementById('btn-help').innerText.replace(/\s+/g, ' ').trim(),
+  }));
+  check('mobile: more menu labels rotate, reset and help', /rotate/i.test(moreLabs.rotl) && /rotate/i.test(moreLabs.rotr) && /reset/i.test(moreLabs.home) && /help/i.test(moreLabs.help), moreLabs);
+  await mpage.click('#btn-help');
+  await mev(() => { document.getElementById('help').hidden = false; document.body.classList.remove('more-open'); Village.syncScrim && Village.syncScrim(); });
+  await mpage.waitForTimeout(200);
+  check('mobile: help sheet lists touch gestures, not keyboard keys', await mev(() => {
+    const box = document.getElementById('help');
+    if (box.hidden) return false;
+    const keys = box.querySelector('.help-keys');
+    const touch = box.querySelector('.help-touch');
+    const keysHidden = !keys || getComputedStyle(keys).display === 'none';
+    const touchOn = touch && getComputedStyle(touch).display !== 'none' && /pinch/i.test(touch.textContent) && !/\bQ \/ E\b/.test(touch.textContent);
+    return keysHidden && touchOn && /double-tap/i.test(touch.textContent);
+  }));
+  await mev(() => { document.getElementById('help').hidden = true; document.body.classList.remove('more-open'); Village.syncScrim && Village.syncScrim(); });
   // quest dismiss
   await mpage.click('#q-close'); await mpage.waitForTimeout(200);
   check('mobile: quest sheet is dismissible', await mev(() => document.getElementById('quest').hidden));
@@ -249,6 +328,27 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   await touches('touchStart', [corner]); await touches('touchEnd', []); await mpage.waitForTimeout(400);
   a1 = await msnap();
   check('mobile: double-tap zooms in', a1.zoom > a0.zoom * 1.2, { z0: +a0.zoom.toFixed(3), z1: +a1.zoom.toFixed(3) });
+
+  // ---- v5 notification lane (portrait)
+  await mev(() => { VillageApp.env.setHour(13); VillageApp.env.setWeather('clear'); VillageApp.progress.reset(); VillageApp.quests.reset(); VillageApp.hud.closeAll(); VillageApp.select(null); });
+  await mpage.waitForTimeout(300);
+  const mid = await mev(() => { const recs = Object.keys(VillageApp.recs || {}); const id = recs.includes('credit-union') ? 'credit-union' : recs[0]; VillageApp.select(id); return id; });
+  await mpage.waitForTimeout(700);
+  const portVisit = await mev(laneReportFn);
+  check('mobile portrait: explored badge shows on the sheet', await mev(() => { const b = document.getElementById('info-badge'); return b && !b.hidden && /Explored/.test(b.textContent); }));
+  check('mobile portrait: toast does not overlap the info sheet or chrome', portVisit.overlaps.length === 0 && !portVisit.midScreen, portVisit);
+  await mev(() => VillageApp.hud.notify({ kind: 'quest', title: 'Quest complete: Night owl', xp: 80, detail: 'The town is quieter after dark.', ms: 4000 }));
+  await mpage.waitForTimeout(200);
+  await mev(() => VillageApp.hud.placeLane());
+  const portForce = await mev(laneReportFn);
+  check('mobile portrait: queued chip is one line and not mid-screen', portForce.showing && portForce.oneLine && !portForce.midScreen, portForce);
+  check('mobile portrait: forced toast does not overlap open sheet', portForce.overlaps.length === 0, portForce);
+  await mev(() => { VillageApp.hud.notify({ kind: 'pause', title: 'One', ms: 5000 }); VillageApp.hud.notify({ kind: 'reset', title: 'Two', ms: 5000 }); });
+  await mpage.waitForTimeout(150);
+  check('mobile: toasts are queued, not stacked', await mev(() => document.querySelectorAll('#toasts .toast').length === 1));
+  await mev(() => VillageApp.hud.closeAll());
+  await mpage.waitForTimeout(200);
+
   // landscape
   await mpage.setViewportSize({ width: 844, height: 390 });
   await mev(() => { VillageApp.rig.resize(); VillageApp.wake(); }); await mpage.waitForTimeout(700);
@@ -262,6 +362,11 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
     return { issues, phone: Village.phone() };
   });
   check('mobile landscape: phone layout + no overflow', land.phone && land.issues.length === 0, land);
+  await mev(() => { VillageApp.hud.closeAll(); VillageApp.hud.clearToasts(); VillageApp.select('pizza'); VillageApp.hud.notify({ kind: 'quest', title: 'Slice of life', xp: 40, ms: 6000 }); VillageApp.hud.placeLane(); });
+  await mpage.waitForFunction(() => { const l = document.getElementById('toasts'); const t = l && l.querySelector('.toast.in'); return t && getComputedStyle(l).visibility !== 'hidden'; }, null, { timeout: 4000 });
+  const landLane = await mev(laneReportFn);
+  check('mobile landscape: toast does not overlap the info sheet or chrome', landLane.showing && landLane.overlaps.length === 0 && !landLane.midScreen, landLane);
+  check('mobile landscape: toast is a compact one-line chip', landLane.showing && landLane.oneLine, landLane);
   await mpage.screenshot({ path: path.join(SHOTS, '17-iphone-landscape.png') });
   await mpage.close(); await mctx.close();
 }
