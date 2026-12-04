@@ -6,12 +6,16 @@
 <meta name="theme-color" content="#070709">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="village-version" content="5">
+<meta name="village-version" content="6">
 <title>Village Blockout — miniature town prototype</title>
-<script>window.VILLAGE_VERSION = "5";</script>
-<link rel="stylesheet" href="styles.css?v=5">
+<script>window.VILLAGE_VERSION = "6";
+  // ?admin only redirects to the admin dashboard (which has its own sign-in). Nothing on this page can edit the town.
+  if (/[?&]admin(=|&|$)/.test(location.search)) location.replace("admin/");</script>
+<link rel="stylesheet" href="styles.css?v=6">
 <!-- three.js comes from a CDN via an import map. Local scripts are plain <script> files (not ES modules)
      because Chrome blocks module imports from file:// — this keeps "double-click index.html" working. -->
+<!-- the city as last published, embedded so file:// works; replaced at startup by api/city.php or data/city.json when served -->
+<script src="js/city-default.js?v=6"></script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -42,7 +46,6 @@
     <button id="btn-labels" class="tog" title="Name labels (L)">Labels</button>
     <button id="btn-tilt" class="tog" title="Tilt-shift blur (T)">Tilt-shift</button>
     <button id="btn-fast" class="tog" title="Fast mode: lower resolution for slower GPUs (P)">Fast</button>
-    <button id="btn-export" class="glow" title="Download the layout as .glb for Houdini">Export .glb</button>
     <button id="btn-help" class="icon" title="Controls &amp; help" aria-label="Controls &amp; help"><span class="ico" aria-hidden="true">?</span><span class="btn-lbl">Controls &amp; help</span></button>
   </div>
   <button id="btn-more" class="icon" title="More controls" aria-label="More controls" aria-expanded="false">⋯</button>
@@ -64,6 +67,7 @@
   <h2 id="info-name"></h2>
   <div id="info-badge" class="badge" hidden></div>
   <div id="info-meta" class="meta"></div>
+  <p id="info-desc" class="desc" hidden></p>
   <h3>Town data <small>simulated</small></h3>
   <div id="info-stats" class="stats"></div>
   <h3>Training scenario</h3>
@@ -188,10 +192,46 @@
 
 <script type="module">
   const text = document.getElementById('loading-text');
+  /** The city: api/city.php (PHP host) -> data/city.json (static host) -> embedded js/city-default.js (file://, or both failed).
+   *  Inside the admin dashboard (?embed=admin) the parent page hands over its unsaved draft instead. */
+  async function loadCity(V) {
+    const qs = new URLSearchParams(location.search);
+    V.EMBED = qs.get('embed') === 'admin' && window.parent !== window;
+    if (V.EMBED) {
+      const m = await new Promise((res) => {
+        const on = (e) => { if (e.source === window.parent && e.data && e.data.type === 'village:city') { window.removeEventListener('message', on); res(e.data); } };
+        window.addEventListener('message', on); window.parent.postMessage({ type: 'village:hello' }, '*');
+        setTimeout(() => res(null), 10000);
+      });
+      if (m && m.city) {
+        const c = JSON.parse(JSON.stringify(m.city));
+        for (const [id, buf] of Object.entries(m.models || {})) if (c.buildings && c.buildings[id] && buf) c.buildings[id].model = Object.assign({}, c.buildings[id].model, { url: URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' })), v: null });
+        if (m.base) for (const b of Object.values(c.buildings || {})) if (b && b.model && b.model.url && !/^(blob:|https?:)/.test(b.model.url)) b.model.url = m.base + b.model.url;
+        V.EMBED_VIEW = m.view || null; V.CITY_SOURCE = 'admin-draft'; return c;
+      }
+      return null;
+    }
+    if (location.protocol === 'file:') return null;
+    const get = async (url, src) => {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+      try {
+        const r = await fetch(url, { cache: 'no-cache', signal: ctl.signal });
+        if (!r.ok || !/json/i.test(r.headers.get('content-type') || '')) return null;
+        const j = await r.json(); if (!j || typeof j.buildings !== 'object') return null;
+        V.CITY_SOURCE = src; return j;
+      } catch (e) { return null; } finally { clearTimeout(t); }
+    };
+    return (await get('api/city.php', 'api')) || (await get('data/city.json', 'json'));
+  }
   try {
     const THREE = await import('three');
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     window.THREE = THREE; window.GLTFExporter = GLTFExporter;
+    const V = (window.Village = window.Village || {});
+    const city = await loadCity(V);
+    V.CITY = city || V.CITY_DEFAULT; V.CITY_SOURCE = V.CITY_SOURCE || (city ? 'json' : 'embedded');
+    const hasModels = V.EMBED || Object.values((V.CITY && V.CITY.buildings) || {}).some((b) => b && b.model && b.model.url);
+    if (hasModels) { const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'); window.GLTFLoader = GLTFLoader; }
   } catch (err) {
     console.error(err);
     text.textContent = 'Could not load three.js from the CDN. Check your internet connection and reload.';
@@ -203,7 +243,7 @@
   const files = ['town-config', 'layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
   for (const f of files) {
     await new Promise((resolve, reject) => {
-      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '5'); s.async = false;
+      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '6'); s.async = false;
       s.onload = resolve; s.onerror = () => reject(new Error('Failed to load js/' + f + '.js'));
       document.head.appendChild(s);
     }).catch((err) => { text.textContent = String(err.message); throw err; });
