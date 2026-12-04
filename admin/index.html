@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#070709">
+<title>Village admin</title>
+<link rel="stylesheet" href="admin.css?v=6">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<!-- Layout geometry + categories (the same file the public site uses). -->
+<script src="../js/city-default.js?v=6"></script>
+<script>window.Village.CITY = { buildings: {} }; /* layout only: every lot, nothing hidden */</script>
+<script src="../js/town-config.js?v=6"></script>
+<script src="../js/layout.js?v=6"></script>
+</head>
+<body>
+<header id="bar">
+  <a class="brand" href="../" title="Open the public town"><b>Village</b> <span>admin</span></a>
+  <span id="backend-chip" class="chip">Connecting…</span>
+  <span id="who" class="chip muted">Read-only</span>
+  <span id="dirty" class="chip warn" hidden></span>
+  <div class="grow"></div>
+  <button id="btn-undo" class="ghost" disabled title="Undo the last unsaved change (Ctrl+Z)">Undo</button>
+  <button id="btn-discard" class="ghost" disabled title="Throw away all unsaved changes">Discard</button>
+  <a id="btn-live" class="ghost" href="../" target="_blank" rel="noopener">Live site ↗</a>
+  <button id="btn-signin" class="glow">Sign in</button>
+  <button id="btn-signout" class="ghost" hidden>Sign out</button>
+</header>
+
+<div id="readonly" class="banner">You’re looking around in read-only mode. Sign in to edit and publish. Downloads still work.</div>
+
+<main id="app">
+  <aside id="list-pane">
+    <input id="q" type="search" placeholder="Find a building…" aria-label="Find a building">
+    <div id="blist" role="listbox" aria-label="Buildings"></div>
+  </aside>
+
+  <section id="preview-pane">
+    <iframe id="preview" title="Live preview of the town" src="about:blank"></iframe>
+    <div id="preview-busy" hidden><span class="spin"></span>Updating preview…</div>
+  </section>
+
+  <section id="panel">
+    <nav id="tabs" role="tablist">
+      <button data-tab="building" class="on" role="tab">Building</button>
+      <button data-tab="models" role="tab">Models</button>
+      <button data-tab="town" role="tab">Town</button>
+      <button data-tab="quests" role="tab">Quests</button>
+      <button data-tab="publish" role="tab">Publish<em id="pub-count" hidden></em></button>
+    </nav>
+    <div id="tab-building" class="tab"></div>
+    <div id="tab-models" class="tab" hidden></div>
+    <div id="tab-town" class="tab" hidden></div>
+    <div id="tab-quests" class="tab" hidden></div>
+    <div id="tab-publish" class="tab" hidden></div>
+  </section>
+</main>
+
+<div id="signin" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="signin-title">
+  <div class="card">
+    <button class="x" id="signin-close" aria-label="Close">×</button>
+    <h2 id="signin-title">Sign in</h2>
+    <div id="signin-body"></div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+<script type="module" src="admin.js?v=6"></script>
+</body>
+</html>
