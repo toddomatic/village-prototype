@@ -107,7 +107,7 @@
     if (!V.phone()) { s.hidden = true; return; }
     const vis = (id) => { const e = document.getElementById(id); return e && !e.hidden; };
     const side = document.getElementById('sidebar');
-    s.hidden = !(vis('layers') || vis('sky') || vis('quests') || vis('help') || vis('info') || document.body.classList.contains('more-open') || (side && side.classList.contains('open')));
+    s.hidden = !(vis('layers') || vis('sky') || vis('quests') || vis('help') || vis('info') || vis('scenario') || document.body.classList.contains('more-open') || (side && side.classList.contains('open')));
     const app = window.VillageApp; if (app && app.hud && app.hud.placeLane) app.hud.placeLane();
   };
 })();

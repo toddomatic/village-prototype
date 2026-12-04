@@ -30,7 +30,7 @@
     utility:     { label: 'Utility',        color: '#67e8f9' },
   };
 
-  // Placeholder training-scenario lines by category (override per building with `scenario`).
+  // Fallback placeholder lines if town-config.js has not loaded yet. Canonical copy lives in Village.townConfig.scenarios.
   const SCENARIOS = {
     medical:     'Placeholder scenario: a nervous first-time visitor asks how long the wait will be. Practice calm, empathetic expectation-setting.',
     food:        'Placeholder scenario: a table of six arrives with an allergy concern during the dinner rush. Practice clear, confident service recovery.',
@@ -100,7 +100,7 @@
   add('cityhall',   'City Hall',                  'civic',   'cityhall',    0, -44, 34, 18, 13, 'S', '#efe7d6', '#3b82f6', { sign: 'CITY HALL' });
   add('dental',     'Bright Smile Dental',        'medical', 'shop',      -65, -40, 14, 14, 6,  'S', '#e6f0f1', '#22d3ee', { sign: 'BRIGHT SMILE DENTAL' });
   add('credit-union','Community Credit Union',    'finance', 'bank',      -48, -18, 18, 14, 7,  'S', '#e3e0ee', '#8b5cf6', { sign: 'COMMUNITY CREDIT UNION' });
-  add('worship',    'Hillside House of Worship',  'civic',   'church',   -104, -32, 24, 26, 9,  'S', '#f1ece0', '#3b82f6', { sign: 'HOUSE OF WORSHIP', scenario: 'Placeholder scenario: a first-time visitor is not sure where to go before a gathering. Practice a warm welcome and clear directions.' });
+  add('worship',    'Hillside House of Worship',  'civic',   'church',   -104, -32, 24, 26, 9,  'S', '#f1ece0', '#3b82f6', { sign: 'HOUSE OF WORSHIP' });
   add('bookstore',  'Page & Bean Books + Coffee', 'retail',  'shop',       50, -20, 18, 14, 6,  'S', '#e4cdb6', '#d946ef', { sign: 'PAGE & BEAN BOOKS + COFFEE' });
   add('watertower', 'Town Water Tower',           'utility', 'watertower', 67, -40, 12, 12, 30, 'S', '#d8dde3', '#67e8f9', { sign: 'WATER TOWER' });
 
@@ -124,7 +124,7 @@
   add('convenience','Quick Stop Convenience',     'retail',  'shop',        58, 46, 18, 12, 5,  'S', '#f0e0c0', '#fb923c', { sign: 'QUICK STOP' });
   add('gym',        'Pulse Fitness Club',         'fitness', 'gym',        -24, 34, 20, 16, 8,  'S', '#dfe3ea', '#fb923c', { sign: 'PULSE FITNESS' });
   add('daycare',    'Little Steps Day Care',      'education','daycare',    -52, 26, 20, 14, 5,  'S', '#f4e3b5', '#a5b4fc', { sign: 'LITTLE STEPS DAY CARE' });
-  add('playground', 'Sunny Park Playground',      'education','playground', -52, 46, 24, 14, 3,  'S', '#9cc57a', '#a5b4fc', { sign: 'SUNNY PARK', scenario: 'Placeholder scenario: a parent reports a small scrape on the playground. Practice calm, honest, reassuring communication.' });
+  add('playground', 'Sunny Park Playground',      'education','playground', -52, 46, 24, 14, 3,  'S', '#9cc57a', '#a5b4fc', { sign: 'SUNNY PARK' });
   add('school',     'Lincoln Elementary School',  'education','school',    -104, 26, 32, 22, 8,  'S', '#d9b99b', '#a5b4fc', { sign: 'LINCOLN ELEMENTARY' });
   add('sportsbar',  'Final Whistle Sports Bar & Grill','food','shop',      104, 24, 28, 18, 6,  'N', '#c9a98a', '#ea580c', { sign: 'FINAL WHISTLE SPORTS BAR & GRILL' });
   add('law',        'Hartwell & Associates Law Office','services','law',    104, 48, 26, 14, 9,  'N', '#ece8df', '#94a3b8', { sign: 'HARTWELL & ASSOCIATES' });
@@ -142,7 +142,10 @@
   add('house-o3', 'Orchard Lane House 3', 'residential', 'house', -68, 76, 9, 9, 4.5, 'E', '#efe0b8', '#7a5f4a');
   add('house-o4', 'Orchard Lane House 4', 'residential', 'house', -69, 91, 9, 9, 4.5, 'E', '#d9cfe0', '#6a5b7a');
 
-  const BUILDINGS = B.map(b => Object.assign({ scenario: SCENARIOS[b.type] }, b));
+  const BUILDINGS = B.map(b => {
+    const sc = (V.townConfig && V.townConfig.scenarioFor) ? V.townConfig.scenarioFor(b) : null;
+    return Object.assign({ scenario: (sc && sc.text) || SCENARIOS[b.type] }, b);
+  });
 
   // Footprint rectangle in world space (accounts for facing).
   function rectOf(r) {

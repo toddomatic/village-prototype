@@ -2,7 +2,7 @@
  *
  * Generic, fictional data for now. To tailor it to real training content, edit this file (or call
  * Village.townConfig.set({...}) before the app boots): town name, the stats bar, per-building XP, quests, sky/weather defaults,
- * sound levels and the warm-and-friendly copy. Layer / simulation data lives next door in overlay-data.js.
+ * sound levels, training scenarios (id / title / url), and the warm-and-friendly copy. Layer / simulation data lives next door in overlay-data.js.
  *
  * Nothing here touches three.js or the DOM, so it can be swapped for JSON from a server later.
  */
@@ -67,6 +67,34 @@
     // ---- living town ---------------------------------------------------------------------------------------------------
     life: { cars: 46, walkers: 54, fastModeShare: 0.4, nightTrafficShare: 0.18, nightWalkerShare: 0.06 },
 
+
+    // ---- training scenarios ------------------------------------------------------------------------------------------
+    // Each building can later get a real module via byBuilding[id] = { id, title, url, open }.
+    // open: 'iframe' (default) embeds the url in the scenario overlay; 'tab' opens a new tab.
+    // Until a url is set, Start training shows a Coming soon preview with the placeholder text.
+    scenarios: {
+      open: 'iframe',
+      byCategory: {
+        medical:     { text: 'Placeholder scenario: a nervous first-time visitor asks how long the wait will be. Practice calm, empathetic expectation-setting.' },
+        food:        { text: 'Placeholder scenario: a table of six arrives with an allergy concern during the dinner rush. Practice clear, confident service recovery.' },
+        retail:      { text: 'Placeholder scenario: a customer wants to return an item without a receipt. Practice offering options while staying friendly.' },
+        auto:        { text: 'Placeholder scenario: a customer is surprised by a repair estimate. Practice explaining value and asking for the sale.' },
+        civic:       { text: 'Placeholder scenario: a resident is frustrated about a permit delay. Practice active listening and a clear next step.' },
+        finance:     { text: 'Placeholder scenario: a member asks about a fee they do not understand. Practice plain-language explanation and trust-building.' },
+        hospitality: { text: 'Placeholder scenario: a guest arrives early and the room is not ready. Practice turning a delay into a good first impression.' },
+        education:   { text: 'Placeholder scenario: a parent raises a concern at pick-up. Practice professional, reassuring communication.' },
+        fitness:     { text: 'Placeholder scenario: a prospective member is unsure about committing. Practice discovery questions before presenting options.' },
+        services:    { text: 'Placeholder scenario: a walk-in client is unsure what they need. Practice asking open questions and setting expectations.' },
+        construction:{ text: 'Placeholder scenario: a neighbour complains about site noise. Practice listening, acknowledging and following up.' },
+        residential: { text: 'Placeholder scenario: a resident calls about a service visit window. Practice confirming details and closing the loop.' },
+        utility:     { text: 'Placeholder scenario: a customer reports low water pressure. Practice gathering facts and giving a realistic timeline.' },
+      },
+      byBuilding: {
+        worship:    { text: 'Placeholder scenario: a first-time visitor is not sure where to go before a gathering. Practice a warm welcome and clear directions.' },
+        playground: { text: 'Placeholder scenario: a parent reports a small scrape on the playground. Practice calm, honest, reassuring communication.' },
+      },
+    },
+
     // ---- sound (procedural Web Audio, nothing to download) -----------------------------------------------------------------
     sound: { master: 0.5, storageKey: 'village.sound' },
 
@@ -81,9 +109,50 @@
     },
   };
 
+  function asScenario(raw) {
+    if (!raw) return {};
+    if (typeof raw === 'string') return { text: raw };
+    return raw;
+  }
+
+  /** Resolve the training scenario for a building record (category default + per-building override). */
+  function scenarioFor(rec) {
+    if (!rec) return null;
+    const sc = config.scenarios || {};
+    const cat = asScenario(sc.byCategory && sc.byCategory[rec.type]);
+    const own = asScenario((sc.byBuilding && sc.byBuilding[rec.id]) || rec.scenario);
+    const merged = Object.assign({}, cat, own);
+    const url = merged.url || '';
+    const open = merged.open || sc.open || 'iframe';
+    const name = rec.name || 'this place';
+    return {
+      id: merged.id || ('scenario-' + (rec.id || 'building')),
+      title: merged.title || ('A conversation at ' + name),
+      text: merged.text || rec.scenario || '',
+      url,
+      open: open === 'tab' ? 'tab' : 'iframe',
+      comingSoon: !url,
+      buildingId: rec.id,
+      buildingName: name,
+      category: rec.type,
+    };
+  }
+
   V.townConfig = {
     data: config,
-    /** Shallow-merge overrides per top-level key (call before the app boots). */
-    set(over) { for (const k of Object.keys(over || {})) config[k] = Array.isArray(over[k]) ? over[k] : (over[k] && typeof over[k] === 'object' ? Object.assign(config[k] || {}, over[k]) : over[k]); },
+    scenarioFor,
+    /** Shallow-merge overrides per top-level key (call before the app boots). scenarios.byCategory / byBuilding are merged in. */
+    set(over) {
+      for (const k of Object.keys(over || {})) {
+        if (k === 'scenarios' && over.scenarios && typeof over.scenarios === 'object' && !Array.isArray(over.scenarios)) {
+          const s = over.scenarios;
+          if (s.open) config.scenarios.open = s.open;
+          if (s.byCategory) Object.assign(config.scenarios.byCategory, s.byCategory);
+          if (s.byBuilding) Object.assign(config.scenarios.byBuilding, s.byBuilding);
+        } else {
+          config[k] = Array.isArray(over[k]) ? over[k] : (over[k] && typeof over[k] === 'object' ? Object.assign(config[k] || {}, over[k]) : over[k]);
+        }
+      }
+    },
   };
 })();
