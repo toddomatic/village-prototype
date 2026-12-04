@@ -486,7 +486,8 @@
     $('photo-save').onclick = () => { sound.shutter(); actions.savePhoto(); };
     function closeAll() {
       openPop('sky', false); openPop('quests', false); overlays.setPanel && overlays.setPanel(false); $('help').hidden = true;
-      document.body.classList.remove('more-open', 'stats-open', 'activity-open');
+      if (window.VillageApp && VillageApp.ui && VillageApp.ui.closeScenario) VillageApp.ui.closeScenario();
+      document.body.classList.remove('more-open', 'stats-open', 'activity-open', 'scenario-open');
       if ($('stats-pill')) $('stats-pill').classList.remove('lane-docked');
       if ($('activity') && !(V.phone && V.phone() && document.body.classList.contains('stats-open'))) $('activity').hidden = true;
       if (V.phone && V.phone()) { const side = $('sidebar'); if (side) { side.classList.remove('open'); document.body.classList.remove('side-open'); } }
@@ -546,7 +547,7 @@
       const k = e.key.toLowerCase();
       if (k === 'n') openPop('sky'); else if (k === 'j') openPop('quests'); else if (k === 'm') $('btn-sound').click(); else if (k === 'o') setPhoto(!photoOn);
       else if (k === ' ' && e.target.tagName !== 'BUTTON' && e.target.type !== 'checkbox') { actions.setLife(!life.enabled()); e.preventDefault(); }
-      else if (k === 'escape') { if (photoOn) setPhoto(false); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open') || document.body.classList.contains('activity-open')) closeAll(); }
+      else if (k === 'escape') { if (photoOn) setPhoto(false); else if ($('scenario') && !$('scenario').hidden && window.VillageApp && VillageApp.ui && VillageApp.ui.closeScenario) VillageApp.ui.closeScenario(); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open') || document.body.classList.contains('activity-open')) closeAll(); }
     });
 
     refreshStats(); renderBanner(); setLifeBtn();

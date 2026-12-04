@@ -307,13 +307,13 @@ body.side-open #legend { left: 322px; }
 
 #photo-chip { position: fixed; z-index: 20; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); opacity: 0; transition: opacity .4s; }
 #photo-chip.show { opacity: 1; }
-body.photo #topbar, body.photo #sidebar, body.photo #statsbar, body.photo #quest, body.photo #dock, body.photo #mapbox, body.photo #legend, body.photo #layers, body.photo #info, body.photo .pop, body.photo #help, body.photo #hint, body.photo #toasts, body.photo #activity, body.photo #ovl-labels, body.photo #labels, body.photo #tip { display: none !important; }
+body.photo #topbar, body.photo #sidebar, body.photo #statsbar, body.photo #quest, body.photo #dock, body.photo #mapbox, body.photo #legend, body.photo #layers, body.photo #info, body.photo #scenario, body.photo .pop, body.photo #help, body.photo #hint, body.photo #toasts, body.photo #activity, body.photo #ovl-labels, body.photo #labels, body.photo #tip { display: none !important; }
 
 /* ---------- v4: phone layout (≤600px, and landscape phones). Desktop is unchanged. ---------- */
 :root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px); }
 html, body { overscroll-behavior: none; touch-action: none; width: 100%; }
 #view { touch-action: none; }
-#layers, #sky, #quests, #help, #info, #sidebar, #legend, #quest, .pop, #topbar .controls, #more-tray, #activity, #activity-list { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#layers, #sky, #quests, #help, #info, #sidebar, #legend, #quest, .pop, #topbar .controls, #more-tray, #activity, #activity-list, #scenario, #scenario .scenario-card { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 #stats-pill, #btn-more, #btn-map, #q-close, .sheet-handle { display: none; }
 #scrim { position: fixed; inset: 0; z-index: 6; background: rgba(5,5,8,0.46); border: 0; padding: 0; }
 #quest .q-actions { display: contents; }
@@ -468,7 +468,7 @@ html, body { overscroll-behavior: none; touch-action: none; width: 100%; }
   #photo-chip { top: calc(10px + var(--sat)); }
 
   /* 44px close targets on sheets */
-  #layers .x, .pop .x, #help .x, #info-close { width: 44px; height: 44px; top: 4px; right: 4px; }
+  #layers .x, .pop .x, #help .x, #info-close, #scenario-close { width: 44px; height: 44px; top: 4px; right: 4px; }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -498,3 +498,45 @@ html, body { overscroll-behavior: none; touch-action: none; width: 100%; }
   #layers, #sky, #quests, #help, #info, .pop, #sidebar { max-height: calc(100dvh - 100px - var(--sat)); box-sizing: border-box; }
 }
 
+
+/* ---- training scenario overlay (v5) -------------------------------------------------------------- */
+#info .info-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+#info-train { flex: 1 1 160px; min-height: 44px; margin-top: 0; padding: 10px 16px; font-size: 13.5px; font-weight: 700; letter-spacing: 0.01em; }
+#info-focus { margin-top: 0; min-height: 36px; padding: 8px 12px; }
+#scenario {
+  position: fixed; inset: 0; z-index: 12; display: flex; align-items: center; justify-content: center;
+  padding: 28px 16px; background: rgba(5, 5, 8, 0.72); backdrop-filter: blur(8px);
+}
+#scenario[hidden] { display: none !important; }
+#scenario .scenario-card {
+  position: relative; width: min(520px, 100%); max-height: min(86vh, 760px); overflow: auto;
+  padding: 28px 24px 22px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel);
+  box-shadow: 0 24px 70px rgba(0,0,0,0.65), 0 0 40px rgba(217,70,239,0.14);
+  overscroll-behavior: contain;
+}
+#scenario .cat { display: flex; align-items: center; gap: 8px; font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+#scenario .cat i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, #d946ef); box-shadow: 0 0 10px var(--c, #d946ef); }
+#scenario .meta { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+#scenario h2 { margin: 6px 36px 10px 0; font-family: var(--display); font-size: 22px; line-height: 1.25; font-weight: 700; }
+#scenario #scenario-text { margin: 0; font-size: 14px; line-height: 1.55; color: #cfcfd6; }
+#scenario .scenario-soon {
+  margin: 16px 0 0; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid rgba(217,70,239,0.4); background: rgba(217,70,239,0.08);
+  box-shadow: 0 0 22px rgba(217,70,239,0.14);
+}
+#scenario .scenario-soon strong { display: block; font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase; color: #e879f9; margin-bottom: 4px; }
+#scenario .scenario-soon p { margin: 0; font-size: 13px; line-height: 1.5; color: #cfcfd6; }
+#scenario-frame-wrap { margin: 16px 0 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #0b0b10; min-height: 280px; height: min(48vh, 420px); }
+#scenario-frame { display: block; width: 100%; height: 100%; border: 0; background: #0b0b10; }
+#scenario-back { display: block; width: 100%; margin-top: 18px; min-height: 44px; padding: 10px 16px; font-size: 13.5px; font-weight: 700; }
+#scenario-close { position: absolute; top: 10px; right: 10px; }
+body.phone #scenario, body.landscape-phone #scenario {
+  padding: 0; align-items: stretch; justify-content: stretch; background: var(--bg);
+}
+body.phone #scenario .scenario-card, body.landscape-phone #scenario .scenario-card {
+  width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; border: 0;
+  padding: calc(var(--sat, 0px) + 28px) 22px calc(var(--sab, 0px) + 22px);
+  box-shadow: none;
+}
+body.phone #scenario-frame-wrap, body.landscape-phone #scenario-frame-wrap { flex: 1; height: auto; min-height: 40vh; }
+body.scenario-open #toasts { visibility: hidden !important; }
