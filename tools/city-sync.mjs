@@ -1,0 +1,31 @@
+// city-sync.mjs — keeps data/city.json (the editable city) and js/city-default.js (the same data embedded for file://) in step.
+//   node tools/city-sync.mjs            write js/city-default.js from data/city.json
+//   node tools/city-sync.mjs --extract  (one-off) rebuild data/city.json from the baked-in defaults in layout.js / town-config.js
+import fs from 'fs'; import path from 'path'; import vm from 'vm'; import { fileURLToPath } from 'url';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const jsonPath = path.join(ROOT, 'data/city.json'), jsPath = path.join(ROOT, 'js/city-default.js');
+export const embed = (city) => '/* city-default.js — GENERATED from data/city.json (tools/city-sync.mjs or the admin Publish button). Do not edit by hand.\n * Embedded so a double-clicked index.html (file://) still has the latest city when fetch is unavailable. */\n' +
+  'window.Village = window.Village || {};\nwindow.Village.CITY_DEFAULT = ' + JSON.stringify(city, null, 1) + ';\n';
+if (process.argv.includes('--extract')) {
+  const ctx = { window: {}, console }; ctx.window.window = ctx.window; vm.createContext(ctx);
+  ctx.window.Village = { CITY: { buildings: {} } };
+  for (const f of ['town-config', 'layout']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f + '.js'), 'utf8').replace(/\(function \(\) \{/, '(function () { const window = this.window || globalThis.window;'), ctx);
+  const V = ctx.window.Village, c = V.townConfig.data, L = V.layout;
+  const buildings = {};
+  for (const b of L.BUILDINGS) buildings[b.id] = { name: b.name, category: b.type, sign: b.sign || '', description: '', hidden: false, stats: {}, scenario: {}, model: null };
+  // per-building scenario text that differs from its category default
+  for (const [id, s] of Object.entries(c.scenarios.byBuilding || {})) if (buildings[id]) buildings[id].scenario = { text: s.text };
+  const city = { schema: 1, rev: 'baked', updatedAt: null,
+    town: { name: c.town.name, tagline: c.town.tagline },
+    economy: c.economy, happiness: c.happiness,
+    progress: { xpPerBuilding: c.progress.xpPerBuilding, levels: c.progress.levels },
+    overlay: { seed: 7351, residentsScale: 1, workersScale: 1, trafficScale: 1, valueBias: 0, happinessBias: 0 },
+    quests: c.quests,
+    scenarios: { open: c.scenarios.open, byCategory: c.scenarios.byCategory },
+    buildings };
+  fs.writeFileSync(jsonPath, JSON.stringify(city, null, 1) + '\n');
+  console.log('extracted', Object.keys(buildings).length, 'buildings');
+}
+const city = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+fs.writeFileSync(jsPath, embed(city));
+console.log('wrote js/city-default.js', fs.statSync(jsPath).size, 'bytes');

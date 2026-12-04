@@ -1,8 +1,12 @@
 // Headless end-to-end check: loads index.html from file:// and exercises the camera modes, picking, the data-overlay layers,
 // free isometric orbit, day/night + weather, the living town (and that it truly stops), progress/quests/minimap/photo/sound.
 // Prints PASS/FAIL per check, writes screenshots to a scratch folder (NOT part of the deliverable) and exits 1 on any failure.
-// Usage: node tools/verify.mjs [--glb]   (needs playwright-core + a Chrome/Chromium; see README)
+// v6 adds: the public page has no export, reads the city data, ?admin / long-press entry; the PHP API under php -S (files,
+// SQLite, and MySQL when VILLAGE_TEST_MYSQL is set) and the admin dashboard (PHP + mocked GitHub) via api-test / admin-test.
+// Usage: node tools/verify.mjs [--glb] [--no-admin]   (needs playwright-core + a Chrome/Chromium; php-cli for the API part)
 import { createRequire } from 'module';
+import { hasPhp, hasMysql, runApiTests, runSetupTest } from './api-test.mjs';
+import { runAdminTests } from './admin-test.mjs';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 const require = createRequire(import.meta.url);
 let pw; for (const p of ['playwright-core', '/tmp/pw/node_modules/playwright-core']) { try { pw = require(p); break; } catch {} }
@@ -56,6 +60,13 @@ const laneReportFn = () => {
 
 await load();
 check('no sleeping bug: app booted', await ev(() => !!window.VillageApp.overlays && !!window.VillageApp.env && !!window.VillageApp.life && !!window.VillageApp.progress));
+// ---------------------------------------------------------------- v6: public page is read-only and data-driven
+const pub6 = await ev(() => ({ v: window.VILLAGE_VERSION, exp: !!document.getElementById('btn-export'), expText: [...document.querySelectorAll('button, a, [role=menuitem]')].some((e) => /export|\.glb/i.test(e.textContent)), src: window.VillageApp.citySource, n: Object.keys(window.VillageApp.recs).length, town: window.Village.townConfig.data.town.name, admin: [...document.querySelectorAll('a')].some((a) => /admin/.test(a.getAttribute('href') || '')) }));
+check('v6: version string is 6', pub6.v === '6', pub6.v);
+check('v6: public page has no Export .glb (button, menu or link)', !pub6.exp && !pub6.expText, pub6);
+check('v6: public page shows no admin link', !pub6.admin);
+check('v6: file:// uses the embedded city data (all 37 buildings)', pub6.src === 'embedded' && pub6.n === 37 && pub6.town === 'Maplewood', pub6);
+check('v6: data/city.json and js/city-default.js are in sync', (() => { const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/city.json'), 'utf8')); const t = fs.readFileSync(path.join(ROOT, 'js/city-default.js'), 'utf8'); const o = JSON.parse(t.slice(t.indexOf('CITY_DEFAULT = ') + 15, t.lastIndexOf(';'))); return JSON.stringify(o) === JSON.stringify(j); })());
 await ev(() => { document.getElementById('sidebar').classList.remove('open'); document.body.classList.remove('side-open'); window.VillageApp.rig.resize(); window.VillageApp.rig.home(true); });
 
 // ---------------------------------------------------------------- base interaction (v1/v2 behaviour)
@@ -303,7 +314,7 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   const msnap = () => mev(() => { const r = window.VillageApp.rig; return { x: r.s.x, z: r.s.z, zoom: r.s.zoom, az: r.s.az, el: r.s.el, mode: r.mode, lock: r.orbitLocked }; });
   await mev(() => { const h = document.getElementById('hint'); if (h) { h.hidden = true; h.classList.remove('show'); } window.VillageApp.setLife(false); window.VillageApp.overlays.clear(); window.VillageApp.rig.home(true); });
   check('mobile: phone breakpoint is active', await mev(() => window.Village.phone() && document.body.classList.contains('phone')));
-  check('mobile: version string is 5', await mev(() => window.VILLAGE_VERSION === '5'));
+  check('mobile: version string is 6', await mev(() => window.VILLAGE_VERSION === '6'));
   const lay = await mev(() => {
     const issues = [];
     for (const sel of ['#topbar', '#stats-pill', '#quest', '#dock', '#mapbox', '#btn-more', '#compass']) {
@@ -476,5 +487,28 @@ if (process.argv.includes('--glb')) {
   console.log('glb bytes', fs.statSync(path.join(ROOT, 'village-layout.glb')).size);
 }
 check('console errors/warnings', errors.length === 0, errors.length ? errors.slice(0, 6) : 0);
+
+// ---------------------------------------------------------------- v6: entry points to the admin (they only navigate)
+{
+  const ep = await ctx.newPage();
+  await ep.goto('file://' + path.join(ROOT, 'index.html') + '?admin'); await ep.waitForURL(/\/admin\/(index\.html)?$/, { timeout: 10000 }).catch(() => {});
+  check('v6: index.html?admin opens admin/', /\/admin\/(index\.html)?$/.test(ep.url()), ep.url());
+  await ep.goto('file://' + path.join(ROOT, 'index.html')); await ep.waitForFunction(() => window.VillageApp && window.VillageApp.frames() >= 1, null, { timeout: 90000 });
+  const h1 = await ep.$('#topbar h1'); const bb = await h1.boundingBox();
+  await ep.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await ep.mouse.down(); await ep.waitForTimeout(400); await ep.mouse.up(); await ep.waitForTimeout(300);
+  check('v6: a short tap on the title does not open the admin', /index\.html$/.test(ep.url()));
+  await ep.mouse.down(); await ep.waitForURL(/\/admin\/$/, { timeout: 5000 }).catch(() => {}); await ep.mouse.up().catch(() => {});
+  check('v6: long-pressing the title opens admin/', /\/admin\/$/.test(ep.url()), ep.url());
+  await ep.close();
+}
+
+// ---------------------------------------------------------------- v6: PHP API + admin dashboard
+if (!process.argv.includes('--no-admin')) {
+  if (hasPhp()) {
+    await runSetupTest(check); await runApiTests(check, 'files'); await runApiTests(check, 'sqlite');
+    if (hasMysql()) await runApiTests(check, 'mysql'); else console.log('(MySQL API run skipped: set VILLAGE_TEST_MYSQL="mysql:host=...;dbname=...|user|pass")');
+  } else console.log('(php-cli not found: API tests skipped)');
+  await runAdminTests(check, browser);
+}
 console.log(fails ? `\n${fails} check(s) FAILED` : '\nall checks passed');
 await browser.close(); process.exit(fails ? 1 : 0);
