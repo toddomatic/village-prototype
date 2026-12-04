@@ -28,7 +28,7 @@ const laneReportFn = () => {
   const hidden = !toast || !cs || cs.display === 'none' || cs.visibility === 'hidden' || (laneCs && laneCs.visibility === 'hidden');
   const tr = toast ? toast.getBoundingClientRect() : null;
   const midY = tr ? (tr.top + tr.height / 2) / innerHeight : 0;
-  const sels = ['#info', '#layers', '#sky', '#quests', '#help', '#quest', '#topbar', '#statsbar', '#stats-pill', '#activity', '#dock', '#sidebar'];
+  const sels = ['#info', '#layers', '#sky', '#quests', '#help', '#quest', '#topbar', '#statsbar', '#stats-pill', '#activity', '#dock', '#sidebar', '#scenario'];
   if (document.body.classList.contains('more-open')) sels.push('#topbar .controls');
   const overlaps = [];
   if (!hidden) {
@@ -74,6 +74,75 @@ await shot('04-hover-card');
 await page.mouse.click(p[0] + 2, p[1] + 2); await settle(300);
 check('click selects the hotel', (await ev(() => window.VillageApp.selectedId())) === 'hotel');
 check('info panel shows simulated stats', (await ev(() => document.querySelectorAll('#info-stats .st').length)) >= 4);
+check('info panel has a Start training action', await ev(() => {
+  const b = document.getElementById('info-train');
+  const r = b && b.getBoundingClientRect();
+  return !!(b && /Start training/.test(b.textContent.trim()) && r && r.height >= 36 && r.width > 80);
+}));
+await ev(() => { window.__scenarioLaunch = null; document.addEventListener('village:scenario-launch', (e) => { window.__scenarioLaunch = e.detail; }); });
+await page.click('#info-train');
+await settle(200);
+const sc1 = await ev(() => {
+  const box = document.getElementById('scenario');
+  const card = box && box.querySelector('.scenario-card');
+  const cr = card && card.getBoundingClientRect();
+  const soon = document.getElementById('scenario-soon');
+  return {
+    open: !!(box && !box.hidden),
+    title: (document.getElementById('scenario-title') || {}).textContent || '',
+    place: (document.getElementById('scenario-place') || {}).textContent || '',
+    cat: (document.getElementById('scenario-cat') || {}).textContent || '',
+    text: (document.getElementById('scenario-text') || {}).textContent || '',
+    soon: !!(soon && !soon.hidden && /Coming soon/i.test(soon.textContent)),
+    back: /Back to town/.test((document.getElementById('scenario-back') || {}).textContent || ''),
+    modal: !!(cr && cr.width < innerWidth - 80 && cr.height < innerHeight - 24),
+    hook: window.__scenarioLaunch,
+  };
+});
+check('desktop: Start training opens a Coming soon modal', sc1.open && sc1.soon && sc1.back && sc1.modal && /Grand Meridian Hotel/.test(sc1.place) && /Hospitality/.test(sc1.cat) && /Placeholder scenario/.test(sc1.text), sc1);
+check('desktop: village:scenario-launch fires', !!(sc1.hook && sc1.hook.buildingId === 'hotel' && sc1.hook.comingSoon === true && sc1.hook.id), sc1.hook);
+await page.click('#scenario-back');
+await settle(150);
+check('desktop: Back to town closes the scenario', await ev(() => { const b = document.getElementById('scenario'); return !!(b && b.hidden && !document.body.classList.contains('scenario-open')); }));
+await ev(() => { Village.townConfig.set({ scenarios: { byBuilding: { hotel: { id: 'hotel-demo', title: 'Front desk arrival', url: 'about:blank', open: 'iframe' } } } }); });
+await page.click('#info-train');
+await settle(200);
+const scIframe = await ev(() => {
+  const wrap = document.getElementById('scenario-frame-wrap');
+  const frame = document.getElementById('scenario-frame');
+  const soon = document.getElementById('scenario-soon');
+  return {
+    wrap: !!(wrap && !wrap.hidden),
+    src: frame && (frame.getAttribute('src') || frame.src),
+    soonHidden: !!(soon && soon.hidden),
+    hook: window.__scenarioLaunch,
+    title: (document.getElementById('scenario-title') || {}).textContent || '',
+  };
+});
+check('desktop: a scenario url embeds in an iframe', !!(scIframe.wrap && scIframe.soonHidden && /about:blank/.test(scIframe.src || '') && scIframe.hook && scIframe.hook.url === 'about:blank' && scIframe.hook.open === 'iframe' && /Front desk arrival/.test(scIframe.title)), scIframe);
+await page.click('#scenario-back');
+await settle(150);
+await ev(() => {
+  window.__opened = [];
+  window.__openOrig = window.open;
+  window.open = (u, tgt, feat) => { window.__opened.push({ u, tgt, feat }); return { closed: false }; };
+  Village.townConfig.set({ scenarios: { byBuilding: { hotel: { id: 'hotel-demo', title: 'Front desk arrival', url: 'about:blank', open: 'tab' } } } });
+});
+await page.click('#info-train');
+await settle(200);
+const scTab = await ev(() => ({
+  opened: (window.__opened && window.__opened[0]) || null,
+  note: !!(document.getElementById('scenario-opened') && !document.getElementById('scenario-opened').hidden),
+  hook: window.__scenarioLaunch,
+}));
+check('desktop: scenario open:tab uses window.open', !!(scTab.opened && scTab.opened.u === 'about:blank' && scTab.note && scTab.hook && scTab.hook.open === 'tab'), scTab);
+await ev(() => {
+  if (window.__openOrig) window.open = window.__openOrig;
+  Village.townConfig.set({ scenarios: { byBuilding: { hotel: { id: undefined, title: undefined, url: undefined, open: undefined } } } });
+  delete Village.townConfig.data.scenarios.byBuilding.hotel;
+});
+await page.click('#scenario-back');
+await settle(150);
 await page.click('#btn-sidebar'); await settle(300); await page.click('.chip[data-key="food"]'); check('sidebar filter works', (await page.locator('.item').count()) > 0); await page.click('.chip[data-key="all"]'); await page.click('#btn-sidebar'); await settle(300);
 await ev(() => { window.VillageApp.select(null); window.VillageApp.rig.home(true); });
 
@@ -348,6 +417,36 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   check('mobile: toasts are queued, not stacked', await mev(() => document.querySelectorAll('#toasts .toast').length === 1));
   await mev(() => VillageApp.hud.closeAll());
   await mpage.waitForTimeout(200);
+
+  const trainBtn = await mev(() => {
+    const b = document.getElementById('info-train');
+    const r = b && b.getBoundingClientRect();
+    return { text: b ? b.textContent.trim() : '', h: r ? r.height : 0, w: r ? r.width : 0 };
+  });
+  check('mobile: Start training is a prominent sheet action', trainBtn.text === 'Start training' && trainBtn.h >= 40, trainBtn);
+  await mpage.click('#info-train');
+  await mpage.waitForTimeout(250);
+  const scMob = await mev(() => {
+    const box = document.getElementById('scenario');
+    const card = box && box.querySelector('.scenario-card');
+    const r = card && card.getBoundingClientRect();
+    const soon = document.getElementById('scenario-soon');
+    return {
+      open: !!(box && !box.hidden),
+      full: !!(r && r.width >= innerWidth - 2 && r.height >= innerHeight - 2 && r.top <= 1 && r.left <= 1),
+      soon: !!(soon && !soon.hidden && /Coming soon/i.test(soon.textContent)),
+      place: (document.getElementById('scenario-place') || {}).textContent || '',
+      back: /Back to town/.test((document.getElementById('scenario-back') || {}).textContent || ''),
+    };
+  });
+  check('mobile: Start training opens a full-screen Coming soon preview', scMob.open && scMob.full && scMob.soon && scMob.back && scMob.place, scMob);
+  await mpage.click('#scenario-back');
+  await mpage.waitForTimeout(150);
+  check('mobile: Back to town returns to the info sheet', await mev(() => {
+    const sc = document.getElementById('scenario');
+    const info = document.getElementById('info');
+    return !!(sc && sc.hidden && info && !info.hidden);
+  }));
 
   // landscape
   await mpage.setViewportSize({ width: 844, height: 390 });

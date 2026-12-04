@@ -68,7 +68,32 @@
   <div id="info-stats" class="stats"></div>
   <h3>Training scenario</h3>
   <p id="info-scenario"></p>
-  <button id="info-focus" class="glow small">Re-focus camera</button>
+  <div class="info-actions">
+    <button id="info-train" class="glow" type="button">Start training</button>
+    <button id="info-focus" class="ghost" type="button">Re-focus camera</button>
+  </div>
+</section>
+
+<section id="scenario" hidden role="dialog" aria-modal="true" aria-labelledby="scenario-title">
+  <div class="scenario-card">
+    <button id="scenario-close" class="x" type="button" aria-label="Back to town">×</button>
+    <div class="cat"><i></i><span id="scenario-cat"></span></div>
+    <p id="scenario-place" class="meta"></p>
+    <h2 id="scenario-title"></h2>
+    <p id="scenario-text"></p>
+    <div id="scenario-soon" class="scenario-soon">
+      <strong>Coming soon</strong>
+      <p>This practice session isn’t ready to play yet. Here’s a preview of the conversation you’ll step into when it is.</p>
+    </div>
+    <div id="scenario-opened" class="scenario-soon" hidden>
+      <strong>Opened in a new tab</strong>
+      <p>The practice session is running in another window. You can come back here whenever you’re done.</p>
+    </div>
+    <div id="scenario-frame-wrap" hidden>
+      <iframe id="scenario-frame" title="Training scenario" sandbox="allow-scripts allow-forms allow-popups"></iframe>
+    </div>
+    <button id="scenario-back" class="glow" type="button">Back to town</button>
+  </div>
 </section>
 
 <aside id="layers" hidden aria-label="Data layers"></aside>
@@ -136,6 +161,7 @@
     <dt>V</dt><dd>Isometric ⇄ Top-down</dd>
     <dt>Click</dt><dd>Select a building and focus the camera</dd>
     <dt>F</dt><dd>Re-focus the selected building</dd>
+    <dt>Start training</dt><dd>Open a practice preview from a building’s card</dd>
     <dt>R</dt><dd>Reset view</dd>
     <dt>L / T</dt><dd>Name labels / Tilt-shift</dd>
     <dt>P</dt><dd>Fast mode (lower resolution)</dd>
@@ -149,7 +175,7 @@
     <dt>Pinch</dt><dd>Zoom, centred on the pinch</dd>
     <dt>Double-tap</dt><dd>Zoom in</dd>
     <dt>Two-finger twist</dt><dd>Orbit in isometric view, only after a clear ~15° turn. Turn on Orbit lock to disable</dd>
-    <dt>Tap a building</dt><dd>Open its card and fly the camera there</dd>
+    <dt>Tap a building</dt><dd>Open its card and fly the camera there. Start training opens a practice preview</dd>
     <dt>⋯ menu</dt><dd>Rotate, reset the view, layers, labels and more</dd>
     <dt>☰ list</dt><dd>Search and jump to a business</dd>
     <dt>Stats pill</dt><dd>Town numbers; tap for recent activity</dd>
@@ -174,7 +200,7 @@
   }
     // Stop iOS Safari from hijacking pinches as page-zoom; canvas/sheets handle their own gestures.
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
-  const files = ['layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'town-config', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
+  const files = ['town-config', 'layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
   for (const f of files) {
     await new Promise((resolve, reject) => {
       const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '5'); s.async = false;

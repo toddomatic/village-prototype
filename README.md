@@ -336,3 +336,5 @@ They are now a **single compact chip** in a notification lane anchored under the
 
 On a phone the ⋯ menu spells out **Rotate ◀**, **Rotate ▶**, **Reset view**, and **Controls & help** (instead of tiny unlabeled icons). The help sheet lists touch gestures on a touch device, and keyboard shortcuts on a desktop.
 
+Each building card now has a prominent **Start training** button (Re-focus camera stays as a quieter secondary action). It opens a practice preview — full-screen on a phone, a modal on the desktop — with the building name and category, the placeholder scenario text, a **Coming soon** state, and **Back to town**. Scenario copy and future module hooks live in `js/town-config.js` under `scenarios` (`byCategory` defaults, `byBuilding` overrides with `{ id, title, url, open }`). If a `url` is set, it opens in an iframe or a new tab (`open: 'iframe'` or `'tab'`). Launching also fires a `village:scenario-launch` event (and `Village.onScenarioLaunch` if you assign one) so a later SCORM/xAPI layer can hook in.
+
