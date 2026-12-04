@@ -1,4 +1,4 @@
-# Village Blockout — miniature town prototype (v5)
+# Village Blockout — miniature town prototype (v6)
 
 A playable three.js blockout of a fictional, **generic** small town (a rebuild of the old eLearning "village" map with all
 brand names removed). It is a working study for a future realistic, modular, miniature 3D town that can be reused in web
@@ -41,7 +41,7 @@ through an import map, so you need an internet connection the first time.
 | **P** (or *Fast*) | Fast mode for slower GPUs: pixel ratio capped at 1, hard-edged shadow filter (remembered between visits) |
 | Arrows / WASD, + / − | Nudge camera, zoom |
 | **Esc** | Close panel / deselect |
-| **Export .glb** | Download the layout as `village-layout.glb` (guide geometry for Houdini) |
+| ~~Export .glb~~ | Moved to the admin in v6 (Models tab); not on the public page |
 
 URL hash selects a building on load, e.g. `index.html#hotel`.
 
@@ -117,7 +117,8 @@ Units are metres. **+X east, +Z south, +Y up. North is −Z. The roundabout is a
 
 ## Export to Houdini
 
-`Export .glb` (or `village-layout.glb` in this folder) writes a guide scene: `slab`, `hills`, `roads`, `lots`, `fountain`,
+From v6 the export lives in the admin only (Models tab → Download town .glb / blockout .glb); the public page has none.
+The town export (or `village-layout.glb` in this folder) writes a guide scene: `slab`, `hills`, `roads`, `lots`, `fountain`,
 `buildings/<id>` (each with `extras`: id, name, category, style) and `scatter` expanded into individual nodes
 (`tree-round_001`, `cars-body_014`, …). Window tiles are exported as flat colours; sign plates keep their textures.
 Y-up, metres. Import with File → Import → glTF or a glTF SOP/LOP.
@@ -338,3 +339,85 @@ On a phone the ⋯ menu spells out **Rotate ◀**, **Rotate ▶**, **Reset view*
 
 Each building card now has a prominent **Start training** button (Re-focus camera stays as a quieter secondary action). It opens a practice preview — full-screen on a phone, a modal on the desktop — with the building name and category, the placeholder scenario text, a **Coming soon** state, and **Back to town**. Scenario copy and future module hooks live in `js/town-config.js` under `scenarios` (`byCategory` defaults, `byBuilding` overrides with `{ id, title, url, open }`). If a `url` is set, it opens in an iframe or a new tab (`open: 'iframe'` or `'tab'`). Launching also fires a `village:scenario-launch` event (and `Village.onScenarioLaunch` if you assign one) so a later SCORM/xAPI layer can hook in.
 
+
+# v6 — admin dashboard, data-driven city
+
+The town's editable data now lives in **`data/city.json`**; geometry (lot positions, footprints, building styles) stays
+in `js/layout.js`, keyed by building id. The public page is read-only: no Export .glb, no editing UI.
+
+## Getting into the admin
+- `…/admin/` directly, or `…/?admin` on the town URL, or **long-press the town title** (about a second). These only open
+  the admin page; they grant nothing.
+- **Security comes from signing in (PHP) or from the GitHub token (Pages), not from hiding the page.** Anyone can open
+  `/admin/` and look around read-only (and download blockouts); nobody can save without a valid sign-in or token.
+
+## Where the data comes from (public page)
+`api/city.php` (PHP host) → `data/city.json` (static host) → `js/city-default.js` (embedded copy, so a double-clicked
+`index.html` on `file://` still works). `VillageApp.citySource` says which one was used (`api`, `json`, `embedded`).
+`tools/city-sync.mjs` regenerates `js/city-default.js` from `data/city.json`; publishing from the admin does it for you.
+
+## city.json (schema 1)
+```
+town        { name, tagline }                     – {town} in copy strings is replaced with the name
+economy     stats-bar budget tuning               happiness   happiness tuning      progress   { xpPerBuilding, levels }
+overlay     { seed, residentsScale, workersScale, trafficScale, valueBias, happinessBias }
+quests      [ { id, title, type, target|category|count, xp, intro, done } ]
+scenarios   { open: "iframe"|"tab", byCategory: { <category>: { title, text, url } } }
+buildings   { <id>: { name, category, sign, description, hidden, stats: { residents, workers, value, happiness, traffic, power, water },
+                     scenario: { title, text, url, open }, model: null | { url: "models/<id>.glb", v, tris, bytes } } }
+```
+Blank stats mean "simulate as before". Hidden buildings disappear from the public town (lot left empty).
+
+## Admin sections
+- **Top bar:** storage chip (Server · files / MySQL, or GitHub (testing)), sign-in state (click it to change the password),
+  unsaved-change count, Undo (also Ctrl/Cmd+Z), Discard, View live site, Sign in / Sign out.
+- **List + live 3D preview:** search the 37 buildings; click one in the list or in the 3D preview. Name and description
+  update the preview instantly; structural edits (category, sign, visibility, stats, models, town settings) rebuild it
+  in a few seconds, keeping the camera.
+- **Building:** name, category, sign text, description, visible on the public map, stat overrides, training scenario link.
+- **Models:** download this building's blockout .glb (the frame to model in), upload a replacement .glb with a fit check
+  (readable glTF 2.0, metres not centimetres, base on y = 0, fits the lot, centred, triangles vs the 8k-per-building
+  budget, file size), see it in place, revert to the blockout. Also: whole-town .glb and a layout reference JSON.
+- **Town:** name, tagline, budget/happiness/XP tuning, overlay simulation tuning.
+- **Quests:** edit, reorder, add, remove.
+- **Publish:** readable list of changes, a note for the history, Publish, then status. Export / Import city.json
+  (local backup of the draft). On the PHP host: History with Restore.
+
+## Replacement models (Houdini / Blender)
+Model each building **centred on its lot at the origin, base on y = 0, metres, Y up, front facing +Z** (the town rotates
+it to face its street). Aim for ≤ 8k triangles per building; the town budget is ≤ 200 draw calls and ≤ 120k triangles.
+The public page loads `models/<id>.glb` for buildings that list one; if it fails to load, the blockout stays.
+Picking always uses the blockout's box. Draco/meshopt compression is not wired in (plain .glb only).
+
+## Backends (picked automatically)
+1. **PHP (DreamHost, final home)** — `api/` + `admin/setup.php`. Real login (password_hash, sessions with HttpOnly +
+   SameSite=Strict + Secure cookies, CSRF tokens, Origin check, rate-limited login), atomic writes, every publish kept
+   in history (restore any), replaced/deleted models backed up. Flat files by default; MySQL via PDO if configured in
+   `config.php`. See **DEPLOY-DREAMHOST.md**.
+2. **GitHub token (Pages, phone testing only)** — used when `api/` isn't running PHP. Sign in with a fine-grained
+   personal access token: github.com/settings/personal-access-tokens/new → only the `village-prototype` repository →
+   Repository permissions → **Contents: Read and write** (Actions: Read-only optional, to watch the deploy). The admin
+   checks it can write before accepting it, keeps it only in this browser's localStorage, and Sign out deletes it.
+   Publishing makes one commit (city.json + city-default.js + any models) and watches the Pages deploy.
+
+## Files added in v6
+```
+data/city.json, js/city-default.js       the city data (+ embedded copy)
+admin/index.html, admin.css, admin.js    the dashboard
+admin/setup.php                          one-time setup (web with a code from storage/, or CLI)
+api/_lib.php, auth.php, city.php, history.php, models.php   PHP API (+ api/.htaccess)
+config.sample.php                        settings; setup writes config.php (never commit it)
+.htaccess, storage/.htaccess             block config, storage, tools, docs, dotfiles
+models/                                  uploaded replacement models (<id>.glb)
+tools/city-sync.mjs, sample-glb.mjs, api-test.mjs, admin-test.mjs
+DEPLOY-DREAMHOST.md
+```
+
+## Verification (v6)
+```
+node tools/verify.mjs          # everything below + the v1–v5 checks
+node tools/api-test.mjs        # PHP API only (php -S): setup, login/rate limit/CSRF, save/conflict, models, history
+VILLAGE_TEST_MYSQL="mysql:host=127.0.0.1;port=3307;dbname=village;charset=utf8mb4|user|pass" node tools/verify.mjs   # adds a MySQL run
+node tools/admin-test.mjs      # admin dashboard in Chrome: PHP backend + GitHub adapter against a mocked api.github.com
+node tools/perf.mjs --budget
+```

@@ -540,3 +540,7 @@ body.phone #scenario .scenario-card, body.landscape-phone #scenario .scenario-ca
 }
 body.phone #scenario-frame-wrap, body.landscape-phone #scenario-frame-wrap { flex: 1; height: auto; min-height: 40vh; }
 body.scenario-open #toasts { visibility: hidden !important; }
+
+/* ---- v6: building description + admin preview (index.html?embed=admin) ---------------------------------- */
+#info .desc { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: #dcdce3; }
+body.embed #quest, body.embed #hint, body.embed #toasts, body.embed #activity, body.embed #photo-chip { display: none !important; }
