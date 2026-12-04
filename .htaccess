@@ -1,0 +1,30 @@
+# Village — Apache / DreamHost settings. Security comes from the admin sign-in (api/), not from hiding pages;
+# these rules just make sure private files are never served.
+Options -Indexes
+DirectoryIndex index.html index.php
+
+<IfModule mod_mime.c>
+  AddType model/gltf-binary .glb
+  AddType application/json .json
+</IfModule>
+
+# Never serve configuration, docs, tooling or dotfiles.
+<FilesMatch "(^config(\.sample)?\.php$|\.md$|\.mjs$|^\.|\.tmp$|^phprc$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# storage/ (users, sessions, history, backups) and tools/ are private. (storage/ also has its own deny-all .htaccess.)
+RedirectMatch 404 /(storage|tools)(/|$)
+
+# Optional: send everyone to https once your certificate is active (DreamHost panel -> Secure Certificates).
+# <IfModule mod_rewrite.c>
+#   RewriteEngine On
+#   RewriteCond %{HTTPS} !=on
+#   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+# </IfModule>
