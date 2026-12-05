@@ -8,11 +8,13 @@
 
   V.createQuests = function ({ scene, recs, progress, env, overlays, cfg, wake, notify }) {
     cfg = cfg || V.townConfig.data;
-    const D = V.overlayData, L = V.layout, QC = cfg.quests;
+    const D = V.overlayData, L = V.layout;
+    // a visit quest whose building is Coming soon or an empty lot can never finish, so it is skipped (it would block the chain)
+    const QC = cfg.quests.filter((q) => q.type !== 'visit' || (recs[q.target] && recs[q.target].status !== 'soon'));
     const root = new T.Group(); root.name = 'quest-waypoint'; root.userData.noExport = true; root.visible = false; scene.add(root);
     const uTime = { value: 0 }, uOn = { value: 1 };
     const listeners = [];
-    let activeId = null, showPath = true, photoUsed = false, from = null;
+    let activeId = null, showPath = true, from = null;
 
     // ---- road graph (from the simulated road polylines) ------------------------------------------------------------------
     const data = D.simulate();
@@ -75,7 +77,7 @@
 
     // ---- logic -----------------------------------------------------------------------------------------------------------------
     const done = (id) => !!progress.store().quests[id];
-    const catCount = (c) => Object.keys(recs).filter((id) => recs[id].type === c && progress.isVisited(id)).length;
+    const catCount = (c) => Object.keys(recs).filter((id) => recs[id].type === c && progress.isVisited(id)).length; // isVisited is only ever true for Active buildings
     function satisfied(q) {
       const es = env.state();
       switch (q.type) {
@@ -85,7 +87,6 @@
         case 'layer': return overlays.isOn(q.layer);
         case 'night': return es.night > 0.6;
         case 'weather': return es.weather === q.weather && es.rain + es.snowfall + es.fog > 0.2;
-        case 'photo': return photoUsed || !!progress.store().photo;
         default: return false;
       }
     }
@@ -132,9 +133,8 @@
 
     return {
       root, tick, state, check, notifyVisit(id) { from = id; if (QC.find((x) => x.id === activeId) && targetOf(QC.find((x) => x.id === activeId))) refreshWaypoint(); },
-      photo() { photoUsed = true; progress.store().photo = true; progress.save(); check(false); },
       setShowPath(on) { showPath = !!on; ribbon.visible = showPath; wake(); listeners.forEach((f) => f(state())); },
-      onUpdate(f) { listeners.push(f); }, reset() { from = null; activeId = null; photoUsed = false; check(true); },
+      onUpdate(f) { listeners.push(f); }, reset() { from = null; activeId = null; check(true); },
       targetPoint() { const q = QC.find((x) => x.id === activeId), r = targetOf(q); return r ? r._center : null; },
       animated: () => root.visible,
     };

@@ -11,6 +11,7 @@
     const rects = [];
     for (const b of L.BUILDINGS) { const r = L.rectOf(b); const m = b.style === 'house' ? 5 : 2.2; rects.push({ minX: r.minX - m, maxX: r.maxX + m, minZ: r.minZ - m, maxZ: r.maxZ + m }); }
     for (const l of L.LOTS) { const r = L.lotRect(l); rects.push({ minX: r.minX - 1.2, maxX: r.maxX + 1.2, minZ: r.minZ - 1.2, maxZ: r.maxZ + 1.2 }); }
+    for (const b of L.EMPTY_LOTS || []) { const r = L.rectOf(b); const m = b.style === 'house' ? 5 : 2.2; rects.push({ minX: r.minX - m, maxX: r.maxX + m, minZ: r.minZ - m, maxZ: r.maxZ + m }); } // keep empty lots tidy
     return rects;
   }
   function blocked(rects, x, z, extra) { for (const r of rects) if (x > r.minX - extra && x < r.maxX + extra && z > r.minZ - extra && z < r.maxZ + extra) return true; return false; }

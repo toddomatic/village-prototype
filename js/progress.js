@@ -16,8 +16,10 @@
 
   V.createProgress = function ({ scene, recs, cfg, wake }) {
     cfg = cfg || V.townConfig.data;
-    const P = cfg.progress, ids = Object.keys(recs), total = ids.length, L = V.layout;
-    let store = { v: 1, visited: {}, quests: {}, photo: false };
+    const P = cfg.progress, L = V.layout;
+    // Only Active buildings count (Coming-soon ones are on the map but not part of anyone's progress; empty lots are not in recs at all)
+    const ids = Object.keys(recs).filter((id) => recs[id].status !== 'soon'), total = ids.length, counts = (id) => ids.includes(id);
+    let store = { v: 1, visited: {}, quests: {} };
     const listeners = [];
     try { const raw = localStorage.getItem(P.storageKey); if (raw) { const o = JSON.parse(raw); if (o && o.v === 1) store = Object.assign(store, o); } } catch (e) { /* storage blocked: progress lasts for this session */ }
     const save = () => { try { localStorage.setItem(P.storageKey, JSON.stringify(store)); } catch (e) { /* ignore */ } };
@@ -88,15 +90,17 @@
     function changed() { save(); listeners.forEach((f) => f(snapshot())); fire('onProgress', snapshot()); wake(); }
 
     function visit(id) {
-      if (!recs[id] || store.visited[id]) return false;
+      if (!counts(id) || store.visited[id]) return false;
       store.visited[id] = Date.now();
       const r = recs[id], b = bursts.find((x) => x.t < 0) || bursts[0], c = cat(id);
       b.t = 0; b.id = id; b.m.material.color.copy(c); b.m.position.set(r._center[0], 0.6, r._center[1]); b.m.visible = true; b.maxR = Math.max(r._bbox.max[0] - r._bbox.min[0], r._bbox.max[2] - r._bbox.min[2]) * 0.9 + 6;
       layoutInstances(); fire('onVisit', { id, name: r.name, category: r.type, visited: count(), total, xp: xpOf(id) });
       changed(); return true;
     }
-    function reset() { store = { v: 1, visited: {}, quests: {}, photo: false }; layoutInstances(); changed(); listeners.forEach((f) => f(snapshot(), 'reset')); }
-    function importSnap(s) { if (!s || !Array.isArray(s.visited)) return false; store.visited = {}; s.visited.forEach((id) => { if (recs[id]) store.visited[id] = Date.now(); }); layoutInstances(); changed(); return true; }
+    function reset() { store = { v: 1, visited: {}, quests: {} }; layoutInstances(); changed(); listeners.forEach((f) => f(snapshot(), 'reset')); }
+    function importSnap(s) { if (!s || !Array.isArray(s.visited)) return false; store.visited = {}; s.visited.forEach((id) => { if (counts(id)) store.visited[id] = Date.now(); }); layoutInstances(); changed(); return true; }
+    /** Restore visits + finished quests (e.g. from SCORM suspend_data) without firing per-visit events. */
+    function importStore(o) { if (!o) return; (o.visited || []).forEach((id) => { if (counts(id) && !store.visited[id]) store.visited[id] = Date.now(); }); (o.quests || []).forEach((q) => { if (!store.quests[q]) store.quests[q] = { ts: Date.now(), xp: ((cfg.quests || []).find((x) => x.id === q) || {}).xp || 0 }; }); layoutInstances(); save(); }
 
     function tick(now, dt, amb) {
       uTime.value = now; gemMat.uniforms.uAmb.value = amb;
@@ -109,7 +113,7 @@
       return busy;
     }
     return {
-      root, tick, visit, reset, count, total, xp, level, snapshot, import: importSnap, export: snapshot, xpOf,
+      root, tick, visit, reset, count, total, xp, level, snapshot, import: importSnap, importStore, export: snapshot, xpOf, ids, counts,
       isVisited: (id) => !!store.visited[id], store: () => store, save, changed,
       onChange(f) { listeners.push(f); },
       animated: () => marks.visible, // markers bob only while the town is animating (see main.js)

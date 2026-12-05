@@ -16,21 +16,19 @@
   // Fill rate (pixels x shadow lookups x MSAA) is what makes this scene heavy on hi-DPI screens, so the backing
   // store is capped at 1.5x and at ~4.2 MP, and a governor drops it further *while the camera moves* if frames run slow.
   // At rest the view is always re-rendered at the full ratio, so the still image keeps its crispness.
+  // (v7: the manual Fast toggle is gone; this automatic budget and the adaptive drop below do the work on their own.)
   const MAX_RATIO = 1.5, MAX_PIXELS = 4.2e6, MIN_MOVE_SCALE = 0.55;
-  let fast = false, moveScale = 1, curRatio = 1;
-  try { fast = localStorage.getItem('village.fast') === '1'; } catch (e) { /* file:// privacy modes */ }
+  let moveScale = 1, curRatio = 1;
   function baseRatio() {
     const dpr = window.devicePixelRatio || 1, w = window.innerWidth, h = window.innerHeight;
-    let r = Math.max(Math.min(dpr, 1), Math.min(dpr, MAX_RATIO, Math.sqrt(MAX_PIXELS / (w * h))));
-    if (fast) r = Math.min(r, 1);
-    return r;
+    return Math.max(Math.min(dpr, 1), Math.min(dpr, MAX_RATIO, Math.sqrt(MAX_PIXELS / (w * h))));
   }
   function setRatio(r) {
     r = Math.round(r * 100) / 100; if (r === curRatio) return false;
-    curRatio = r; renderer.setPixelRatio(r); post.setSize(Math.round(window.innerWidth * r), Math.round(window.innerHeight * r)); return true;
+    curRatio = r; renderer.setPixelRatio(r); return true;
   }
-  renderer.info.autoReset = false; // counted per frame in render(), so multi-pass (tilt-shift) frames add up
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = fast ? T.BasicShadowMap : T.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+  renderer.info.autoReset = false; // counted per frame in render()
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = T.NoToneMapping;
 
   const scene = new T.Scene();
@@ -69,6 +67,10 @@
       px.userData.buildingId = rec.id; pickables.push(px);
     });
   }
+  // Empty lots (status 'empty'): tidy grass + curb where the building was. Static, so they merge with the rest of the town.
+  const emptyGroup = new T.Group(); emptyGroup.name = 'empty-lots'; root.add(emptyGroup);
+  const lotsBuilt = []; // names of the lot groups before they merge (tests and the admin check these)
+  for (const lot of L.EMPTY_LOTS) { const g = V.buildEmptyLot(lot); let meshes = 0; g.traverse((o) => { if (o.isMesh) meshes++; }); if (meshes) lotsBuilt.push(g.name); emptyGroup.add(g); }
   const scatterGroup = V.buildScatter(); root.add(scatterGroup);
   root.updateMatrixWorld(true);
   const cheapMats = !/[?&]lambert=0/.test(location.search);
@@ -126,14 +128,18 @@
   const life = V.createLife({ scene, env, cfg, wake: () => wake() });
   overlays.patch(life.root);
   const progress = V.createProgress({ scene, recs, cfg, wake: () => wake() });
-  let quests = null, hud = null;
+  let quests = null, hud = null, tour = null;
   const sound = V.createSound({ cfg, onState: (s) => { if (hud) hud.setSoundBtn(s); },
     getState: () => { const es = env.state(), z = rig.s.zoom / rig.fitZoom(rig.mode), d = Math.hypot(rig.s.x, rig.s.z); return { near: clamp01((z - 0.9) / 3.2), night: es.night, rain: es.rain, snowfall: es.snowfall, fog: es.fog, activity: env.activity(), fountain: clamp01(1 - d / 70) * clamp01((z - 1.2) / 2) }; } });
   const clamp01 = (x) => Math.min(1, Math.max(0, x));
-  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (qs.get('life') === '0' || reduceMotion) life.setEnabled(false);
-  const post = new V.TiltShift(renderer);
-  let tilt = false;
+  if (qs.get('life') === '0') life.setEnabled(false);
+  // Admin preview only: a small "LOT AVAILABLE" board on each empty lot (never in the public town)
+  if (V.EMBED) for (const lot of L.EMPTY_LOTS) { const mk = V.buildLotMarker(lot); overlays.patch(mk); scene.add(mk); }
+  // ---- the course (SCORM or localStorage) + anonymous usage ------------------------------------------------------------
+  const lms = V.createLMS({ prefer: cfg.course.scormVersion, storageKey: cfg.course.storageKey, noLms: V.EMBED });
+  const course = V.createCourse({ scene, recs, cfg, progress, lms, wake: () => wake() });
+  const analytics = V.createAnalytics({ cfg, lms });
+  document.addEventListener('village:scenario-launch', (e) => { const d = e.detail || {}; if (d.buildingId) analytics.track('scenario_start', d.buildingId); });
 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
@@ -148,14 +154,14 @@
     const dt = Math.min(0.05, (t - last) / 1000); last = t;
     const moving = rig.update(dt);
     const eb = env.tick(t, dt), lb = life.tick(t, dt, rig), pb = progress.tick(life.time(), dt, env.U.uAmb.value), anim = overlays.tick(t) || eb || lb || pb;
+    course.tick(life.time());
     const will = dirty || moving, drawn = will || anim;
     // "continuous" = this frame follows another rendered frame closely (dragging, wheel, fly-to), as opposed to a one-off
     // redraw such as a hover highlight. Only continuous frames are timed / drawn at the reduced moving resolution.
     const continuous = drawn && frame.prev > 0 && t - frame.prev < 350;
     if (continuous) govern(t - frame.prev, !will);
     frame.prev = drawn ? t : 0;
-    // animation-only frames (traffic layer) are throttled to ~30 fps in Fast mode
-    if (drawn && !(!will && fast && t - (frame.drawn || 0) < 30)) { dirty = false; frame.drawn = t; render(continuous); }
+    if (drawn) { dirty = false; frame.drawn = t; render(continuous); }
     if (drawn || dirty) raf = requestAnimationFrame(frame); // after a drawn frame, one more tick: lets the next input frame count as continuous
     if (!raf && curRatio < baseRatio() - 0.01) { clearTimeout(settleT); settleT = setTimeout(() => { dirty = true; wake(); }, 140); } // crisp re-render at rest
   }
@@ -167,18 +173,18 @@
     frameEma += (Math.min(ms, 40) - frameEma) * 0.2; // clamped so a single hiccup (shader compile, GC) cannot trigger a drop
     // Safety net for weak GPUs: if the always-on living town cannot hold ~30 fps even at the lowest resolution, pause it for them
     if (animOnly && life.enabled() && moveScale <= MIN_MOVE_SCALE + 0.01 && frameEma > 32 && !window.__villageNoAutoPause) {
-      if (++animSlow > 90) { animSlow = 0; setLife(false); if (hud) hud.toast('<b>Paused the living town to keep things smooth.</b><small>Press Space (or Life) to bring it back. Fast mode (P) makes it lighter.</small>', ''); }
+      if (++animSlow > 90) { animSlow = 0; setLife(false); if (hud) hud.toast('<b>Paused the living town to keep things smooth.</b><small>Press Space (or Life) to bring it back whenever you like.</small>', ''); }
     } else if (!animOnly || frameEma < 26) animSlow = 0;
     if (frameEma > 20 && moveScale > MIN_MOVE_SCALE) { if (++slowRun >= 4) { moveScale = Math.max(MIN_MOVE_SCALE, moveScale * 0.85); slowRun = 0; frameEma = 16; } } else slowRun = 0;
     if (frameEma < 13 && moveScale < 1) { if (++fastRun >= 40) { moveScale = Math.min(1, moveScale * 1.08); fastRun = 0; } } else fastRun = 0;
   }
   function render(moving) {
     frames++;
-    const base = baseRatio(), want = moving ? Math.max(base * moveScale * (fast ? 0.8 : 1), 0.5) : base;
+    const base = baseRatio(), want = moving ? Math.max(base * moveScale, 0.5) : base;
     setRatio(want);
     renderer.info.reset();
     env.cameraUp(rig.camera); life.setPixelRatio(curRatio);
-    if (tilt) post.render(scene, rig.camera); else { renderer.setRenderTarget(null); renderer.render(scene, rig.camera); }
+    renderer.setRenderTarget(null); renderer.render(scene, rig.camera);
     if (labelsOn) updateLabels();
     overlays.updateLabels(rig.camera, window.innerWidth, window.innerHeight);
     if (hud) hud.drawMap();
@@ -231,7 +237,9 @@
     tip.style.setProperty('--c', c.color); tip.innerHTML = '';
     const top = document.createElement('div'); top.className = 'tt';
     const d = document.createElement('i'); const b = document.createElement('b'); b.textContent = r.name; top.append(d, b);
-    const sub = document.createElement('div'); sub.className = 'ts'; sub.textContent = c.label; const tag = document.createElement('em'); tag.textContent = seen ? 'Explored' : 'New to you'; tag.className = seen ? 'seen' : 'new'; sub.appendChild(tag);
+    const cs = course.status(id), TAGS = { soon: ['Coming soon', 'lock'], locked: ['Locked', 'lock'], complete: ['Complete ✓', 'seen'], retry: ['Try again', 'new'] };
+    const tg = TAGS[cs] || (seen ? ['Explored', 'seen'] : ['New to you', 'new']);
+    const sub = document.createElement('div'); sub.className = 'ts'; sub.textContent = c.label; const tag = document.createElement('em'); tag.textContent = tg[0]; tag.className = tg[1]; sub.appendChild(tag);
     const rows = document.createElement('div'); rows.className = 'tr';
     const people = st.residents ? [st.residents.toLocaleString('en-US'), 'residents'] : [st.workers ? st.workers.toLocaleString('en-US') : '0', 'staff'];
     [[people[0], people[1]], [Math.round(st.happiness || 0) + '%', 'happiness']].forEach(([v, l]) => { const x = document.createElement('span'); x.innerHTML = '<b></b><small></small>'; x.firstChild.textContent = v; x.lastChild.textContent = l; rows.appendChild(x); });
@@ -253,7 +261,7 @@
     opts = opts || {};
     selectedId = id; placeHL(selHL, id ? recs[id] : null);
     if (V.EMBED && !opts.fromParent) parent.postMessage({ type: 'village:selected', id: id || null }, '*');
-    if (id) exploreBuilding(id);
+    if (id) { exploreBuilding(id); course.setLocation(id); if (!opts.fromParent) analytics.track('visit', id); if (tour) tour.notify('select'); }
     ui.showInfo(id ? recs[id] : null);
     if (id && opts.fly !== false) focus(id);
     wake();
@@ -283,15 +291,6 @@
   }
 
   // ---- toggles -------------------------------------------------------------------------------------
-  function setTilt(on) { tilt = !!on; ui.setToggle('tilt', tilt); wake(); }
-  function setFast(on) {
-    fast = !!on; moveScale = 1; life.setFast(fast); ui.setToggle('fast', fast); try { localStorage.setItem('village.fast', fast ? '1' : '0'); } catch (e) { /* ignore */ }
-    // Fast mode also swaps the 9-tap soft shadow filter for a single hard-edged tap (needs a one-off shader recompile).
-    renderer.shadowMap.type = fast ? T.BasicShadowMap : T.PCFSoftShadowMap;
-    scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; }); });
-    renderer.shadowMap.needsUpdate = true;
-    setRatio(baseRatio()); wake();
-  }
   function setLabels(on) { labelsOn = !!on; labelsEl.style.display = labelsOn ? 'block' : 'none'; ui.setToggle('labels', labelsOn); wake(); }
 
   // ---- export --------------------------------------------------------------------------------------
@@ -335,39 +334,64 @@
 
   ui = V.createUI({
     recs, categories: L.CATEGORIES, rig,
-    actions: { select, hoverItem: (id) => { setHover(id); }, setTilt, setLabels, setFast, toggleFast: () => setFast(!fast), toggleTilt: () => setTilt(!tilt), toggleLabels: () => setLabels(!labelsOn), exportGLB: downloadGLB, isVisited: (id) => progress.isVisited(id), stats: (id) => overlays.statRows(id), closeLayers: () => { overlays.setPanel(false); hud && hud.closeAll(); }, focusSelected: () => selectedId && focus(selectedId), selected: () => selectedId, resize },
+    actions: { select, hoverItem: (id) => { setHover(id); }, setLabels, toggleLabels: () => setLabels(!labelsOn), exportGLB: downloadGLB, course, setMotion: (m) => setMotion(m), startTour: () => tour && tour.start(true),
+      markComplete: (id) => { const r = course.complete(id, { source: 'manual' }); return r; }, isVisited: (id) => progress.isVisited(id), stats: (id) => overlays.statRows(id), closeLayers: () => { overlays.setPanel(false); hud && hud.closeAll(); }, focusSelected: () => selectedId && focus(selectedId), selected: () => selectedId, resize },
   });
 
   quests = V.createQuests({ scene, recs, progress, env, overlays, cfg, wake: () => wake(),
     notify: (qd) => { sound.quest(); hud.notify({ kind: 'quest', title: qd.title, xp: qd.xp, detail: qd.done, ms: 2800 }); } });
-  function savePhoto() { render(false); canvas.toBlob((b) => { if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'maplewood-photo.png'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800); }, 'image/png'); }
   function setLife(on) { life.setEnabled(on); hud.setLifeBtn(); wake(); }
-  hud = V.createHUD({ recs, rig, env, life, overlays, progress, quests, sound, cfg,
-    actions: { flyTo: jumpTo, setTilt, getTilt: () => tilt, setLife, resize, savePhoto, click: () => sound.click() } });
+  hud = V.createHUD({ recs, rig, env, life, overlays, progress, quests, sound, cfg, course,
+    actions: { flyTo: jumpTo, setLife, resize, click: () => sound.click(), select } });
+  // module + course completion: card, stats, a warm note in the lane, the LMS (course.js) and the usage counts
+  course.onChange((ev) => {
+    ui.refreshCourse(); hud.refreshCourse(); hud.drawMap(true);
+    if (ev.kind === 'done' && recs[ev.id]) {
+      sound.quest(); const c = course.counts(), sc = course.state().scores[ev.id];
+      const line = cfg.copy.moduleDone[c.completedModules % cfg.copy.moduleDone.length];
+      hud.notify({ kind: 'module', title: recs[ev.id].name + ' complete', detail: line + ' ' + progressText() + '.', ms: 3000 });
+      analytics.track('module_complete', ev.id, { score: sc });
+    } else if (ev.kind === 'retry' && recs[ev.id]) hud.notify({ kind: 'info', title: 'Not quite yet at ' + recs[ev.id].name, detail: 'Have another go whenever you’re ready.', ms: 3000 });
+    if (ev.courseJustCompleted) { hud.notify({ kind: 'course', title: cfg.copy.courseDone, ms: 4200 }); analytics.track('course_complete', '', { score: course.score() }); }
+  });
+  function progressText() { const c = course.counts(); return cfg.copy.courseProgress.replace('{done}', c.done).replace('{total}', c.total); }
   hud.setSoundBtn(sound.status());
   const perf = () => ({ drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries,
-    textures: renderer.info.memory.textures, programs: renderer.info.programs.length, pixelRatio: curRatio, moveScale, fast, life: life.enabled(), lifeCounts: life.counts(), layers: overlays.active(), merge: optimized.stats });
-  Object.assign(app, { models: () => Object.fromEntries(Object.entries(models).map(([k, v]) => [k, { state: v.state, tris: v.tris || 0, meshes: v.meshes || 0, error: v.error || null }])), modelsReady, exportBuildingGLB, citySource: V.CITY_SOURCE || 'embedded', perf, overlays, env, life, progress, quests, sound, hud, setLife, rig, select, pick, setTilt, setLabels, exportGLB, downloadGLB, wake, render, ui,
+    textures: renderer.info.memory.textures, programs: renderer.info.programs.length, pixelRatio: curRatio, moveScale, life: life.enabled(), lifeCounts: life.counts(), layers: overlays.active(), merge: optimized.stats });
+  Object.assign(app, { models: () => Object.fromEntries(Object.entries(models).map(([k, v]) => [k, { state: v.state, tris: v.tris || 0, meshes: v.meshes || 0, error: v.error || null }])), modelsReady, exportBuildingGLB, citySource: V.CITY_SOURCE || 'embedded', perf, overlays, env, life, progress, quests, sound, hud, setLife, rig, select, pick, setLabels, exportGLB, downloadGLB, wake, render, ui,
+    course, lms, analytics, progressText, selected: () => selectedId, setMotion: (m) => setMotion(m), motion: () => ({ pref: motionPref, calm: calm() }), emptyLots: () => L.EMPTY_LOTS.map((l) => l.id), lotsBuilt: () => lotsBuilt.slice(),
     screenPos(id) { const rec = recs[id]; _v.set(rec._center[0], Math.min(rec._bbox.max[1] * 0.5, 4), rec._center[1]).project(rig.camera); return [(_v.x * 0.5 + 0.5) * window.innerWidth, (-_v.y * 0.5 + 0.5) * window.innerHeight]; },
     stats: V.SCATTER, hoverId: () => hoverId, selectedId: () => selectedId });
   window.VillageApp = app;
 
   window.addEventListener('resize', resize);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
-  ui.setToggle('fast', fast);
-  resize(); rig.home(true); life.setFast(fast);
+  // ---- motion: 'auto' follows the device's reduce-motion setting; 'calm' / 'full' are the visitor's own choice (Controls & help).
+  // Calm = no traffic, walkers or weather particles, no camera fly-ins (the camera jumps), gentler CSS animation.
+  const motionMq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  let motionPref = 'auto'; try { motionPref = localStorage.getItem('village.motion') || 'auto'; } catch (e) { /* ignore */ }
+  if (!['auto', 'calm', 'full'].includes(motionPref)) motionPref = 'auto';
+  const calm = () => motionPref === 'calm' || (motionPref === 'auto' && !!(motionMq && motionMq.matches));
+  let lastCalm = null;
+  function applyMotion() {
+    const c = calm(); document.body.classList.toggle('calm', c); rig.reduceMotion = c;
+    if (c !== lastCalm) { if (c) life.setEnabled(false); else if (lastCalm !== null && qs.get('life') !== '0') life.setEnabled(true); }
+    lastCalm = c; hud.setLifeBtn(); ui.setMotion(motionPref, c); wake();
+  }
+  function setMotion(m) { if (!['auto', 'calm', 'full'].includes(m)) return; motionPref = m; try { localStorage.setItem('village.motion', m); } catch (e) { /* ignore */ } applyMotion(); }
+  if (motionMq && motionMq.addEventListener) motionMq.addEventListener('change', () => { if (motionPref === 'auto') applyMotion(); });
+  applyMotion();
+  resize(); rig.home(true);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = performance.now(); frame.prev = 0; wake(); } });
   renderer.shadowMap.needsUpdate = true;
   wake();
   requestAnimationFrame(() => requestAnimationFrame(() => { $('loading').classList.add('done'); }));
-  // one-time hint about the new controls
   const hint = $('hint');
   function showHint(text, ms) { hint.textContent = text; hint.hidden = false; hint.classList.add('show'); clearTimeout(showHint.t); showHint.t = setTimeout(() => { hint.classList.remove('show'); setTimeout(() => { hint.hidden = true; }, 400); }, ms); }
-  let seen = false; try { seen = localStorage.getItem('village.hint4') === '1'; } catch (e) { /* ignore */ }
-  if (!seen) setTimeout(() => {
-    showHint(V.phone() ? 'Drag to pan · pinch to zoom · twist to orbit · ⋯ for more' : 'Right-drag or Shift-drag to orbit · pinch to zoom · Q / E snap · G opens the data layers', 9000);
-    try { localStorage.setItem('village.hint4', '1'); } catch (e) { /* ignore */ }
-  }, 2200);
+  // first-time tour (replaces the v4–v6 one-line hint); replay from Controls & help
+  tour = V.createTour({ cfg, actions: { progressText: () => (course.counts().total ? progressText() : '') } });
+  if (!V.EMBED) setTimeout(() => tour.start(false), 1400);
+  app.tour = tour;
   V.watchPhone((phone) => {
     if (phone) { const side = $('sidebar'); side.classList.remove('open'); document.body.classList.remove('side-open', 'more-open'); }
     V.syncScrim && V.syncScrim(); resize(); wake();
@@ -386,7 +410,7 @@
   // ---- the way into the admin dashboard: long-press the title (or add ?admin to the URL). It only opens admin/,
   // which has its own sign-in; nothing here can edit the town.
   const logo = document.querySelector('#topbar h1');
-  if (logo && !V.EMBED) {
+  if (logo && !V.EMBED && !window.VILLAGE_PACKAGE) {
     let lp = 0;
     const cancel = () => clearTimeout(lp);
     logo.addEventListener('pointerdown', () => { cancel(); lp = setTimeout(() => { location.href = 'admin/'; }, 1100); });
@@ -404,10 +428,19 @@
       for (const k of ['x', 'z', 'zoom', 'az']) if (typeof v[k] === 'number') { rig.t[k] = v[k]; rig.s[k] = v[k]; }
       rig.apply(); wake();
     }
+    /** Live sign edit: repaint the sign texture in place (the merged material keeps its map slot), no rebuild needed. */
+    function swapSign(rec, text) {
+      if (text === rec.sign) return;
+      const fg = V.luma(rec.accent) > 0.45 ? '#15151b' : '#ffffff', oldTex = V.signTex(rec.sign, rec.accent, fg), newTex = V.signTex(text, rec.accent, fg);
+      const shared = Object.values(recs).some((r) => r !== rec && r.sign === rec.sign && r.accent === rec.accent);
+      if (!shared) scene.traverse((o) => { if (!o.material) return; (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { if (m.map === oldTex) m.map = newTex; }); });
+      rec.sign = text; wake();
+    }
     function patchBuilding(id, f) {
       const rec = recs[id]; if (!rec || !f) return;
       if (typeof f.name === 'string' && f.name.trim()) { rec.name = f.name.trim(); if (labelEls[id]) labelEls[id].textContent = rec.name; const it = document.querySelector('.item[data-id="' + CSS.escape(id) + '"] span'); if (it) it.textContent = rec.name; }
       if (typeof f.description === 'string') rec.description = f.description;
+      if (typeof f.sign === 'string' && f.sign.trim()) swapSign(rec, f.sign.trim().slice(0, 40).toUpperCase());
       if (f.scenario && typeof f.scenario === 'object') { const sc = {}; for (const k of ['id', 'title', 'url', 'open', 'text']) if (typeof f.scenario[k] === 'string' && f.scenario[k].trim()) sc[k] = f.scenario[k].trim(); if (Object.keys(sc).length) cfg.scenarios.byBuilding[id] = sc; else delete cfg.scenarios.byBuilding[id]; }
       if (selectedId === id) ui.showInfo(rec);
       if (hoverId === id) fillTip(id);
