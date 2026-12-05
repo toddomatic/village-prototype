@@ -12,7 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const MYSQL = process.env.VILLAGE_TEST_MYSQL ? (([dsn, user, pass]) => ({ dsn, user, pass }))(process.env.VILLAGE_TEST_MYSQL.split('|')) : null;
 export function hasMysql() {
   if (!MYSQL) return false;
-  try { execFileSync('php', ['-r', '$d=new PDO($argv[1],$argv[2],$argv[3]);$d->exec("DROP TABLE IF EXISTS village_revisions");$d->exec("DROP TABLE IF EXISTS village_users");', MYSQL.dsn, MYSQL.user, MYSQL.pass || '']); return true; } catch { return false; }
+  try { execFileSync('php', ['-r', '$d=new PDO($argv[1],$argv[2],$argv[3]);$d->exec("DROP TABLE IF EXISTS village_revisions");$d->exec("DROP TABLE IF EXISTS village_users");$d->exec("DROP TABLE IF EXISTS village_events");$d->exec("DROP TABLE IF EXISTS village_presets");', MYSQL.dsn, MYSQL.user, MYSQL.pass || '']); return true; } catch { return false; }
 }
 export function hasPhp() { try { execFileSync('php', ['-r', 'exit(extension_loaded("pdo_sqlite")?0:3);']); return true; } catch { return false; } }
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -31,6 +31,7 @@ export async function startPhp(backend = 'files', { withUser = true } = {}) {
   if (withUser) execFileSync('php', [path.join(site, 'admin/setup.php'), '--username=todd', '--password=correct-horse-9'], { env });
   const port = await freePort();
   const proc = spawn('php', ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M', '-S', '127.0.0.1:' + port, '-t', site], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let log = ''; proc.stderr.on('data', (d) => { log = (log + d).slice(-20000); }); // keep draining: php -S logs every request, and a full pipe would freeze it
   const base = `http://127.0.0.1:${port}/`;
   for (let i = 0; i < 50; i++) { try { await fetch(base + 'api/auth.php'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   return { base, site, tmp, env, stop: () => { proc.kill(); fs.rmSync(tmp, { recursive: true, force: true }); } };
@@ -137,6 +138,7 @@ export async function runApiTests(check, backend) {
     check(`${tag}: restoring an older revision publishes it again`, r.status === 200 && !rr.data.buildings.pizza.model && rr.data.buildings.pizza.name === 'Slice House Pizza & Pasta');
     r = await c.req('api/models.php', { method: 'POST', json: { action: 'delete', id: 'pizza' } });
     check(`${tag}: deleting a model backs it up and removes it`, r.status === 200 && r.data.deleted && !fs.existsSync(path.join(srv.site, 'models/pizza.glb')));
+    await v7Api(check, tag, c, srv);
     // logout
     r = await c.req('api/auth.php', { method: 'POST', json: { action: 'logout' } });
     const after = await c.req('api/history.php');
@@ -147,6 +149,111 @@ export async function runApiTests(check, backend) {
       check(`${tag}: setup.php refuses once an admin exists`, /Already set up/.test(s));
     }
   } finally { srv.stop(); }
+}
+
+/** v7: status migration, course validation, usage events, presets, the server-built SCORM zip. Signed in on entry. */
+async function v7Api(check, tag, c, srv) {
+  let r = await c.req('api/auth.php');
+  check(`${tag}: v7 status lists the new features`, r.data && r.data.features && r.data.features.presets && r.data.features.usage && r.data.features.scormZip === true, r.data && r.data.features);
+  let cur = await c.req('api/city.php'); let rev = cur.headers.get('x-village-rev');
+  const city = JSON.parse(JSON.stringify(cur.data));
+  // legacy hidden:true becomes an empty lot; status values are checked
+  const legacy = JSON.parse(JSON.stringify(city)); legacy.buildings.dental.hidden = true; delete legacy.buildings.dental.status; legacy.buildings.hospital.status = 'soon';
+  r = await c.req('api/city.php', { method: 'POST', json: { city: legacy, baseRev: rev, message: 'Statuses' } }); rev = r.data && r.data.rev;
+  cur = await c.req('api/city.php');
+  check(`${tag}: v7 hidden:true is saved as status "empty"; "soon" is kept`, r.status === 200 && cur.data.buildings.dental.status === 'empty' && !('hidden' in cur.data.buildings.dental) && cur.data.buildings.hospital.status === 'soon' && cur.data.schema === 2, { st: r.status, d: cur.data.buildings.dental.status });
+  const badStatus = JSON.parse(JSON.stringify(cur.data)); badStatus.buildings.pizza.status = 'demolished';
+  r = await c.req('api/city.php', { method: 'POST', json: { city: badStatus, baseRev: rev } });
+  check(`${tag}: v7 unknown building status is rejected`, r.status === 400, r.status);
+  for (const [why, mut] of [['bad SCORM version', (k) => { k.course.scormVersion = '1.3'; }], ['unknown required module', (k) => { k.course.required = ['pizza', 'nope']; }], ['mastery out of range', (k) => { k.course.masteryScore = 140; }], ['prereq on an unknown building', (k) => { k.course.prereqs = { pizza: ['ghost'] }; }], ['analytics endpoint on http://', (k) => { k.analytics = { enabled: true, endpoint: 'http://evil.example/collect' }; }]]) {
+    const k = JSON.parse(JSON.stringify(cur.data)); k.course = Object.assign({}, k.course); mut(k);
+    r = await c.req('api/city.php', { method: 'POST', json: { city: k, baseRev: rev } });
+    check(`${tag}: v7 course/analytics validation: ${why} -> 400`, r.status === 400, r.status);
+  }
+  const good = JSON.parse(JSON.stringify(cur.data));
+  good.course = Object.assign({}, good.course, { title: 'Main Street onboarding', scormVersion: '2004', required: ['cityhall', 'pizza', 'clinic'], rule: 'count', count: 2, masteryScore: 80, freeRoam: false, order: ['cityhall', 'pizza', 'clinic'], prereqs: { clinic: [] } });
+  good.buildings.pizza.signMatchesName = false; good.buildings.pizza.sign = 'SLICE!';
+  r = await c.req('api/city.php', { method: 'POST', json: { city: good, baseRev: rev, message: 'Course' } }); rev = r.data && r.data.rev;
+  cur = await c.req('api/city.php');
+  const co = cur.data.course || {};
+  check(`${tag}: v7 a valid course saves as sent (rule, count, mastery, path; empty prereq lists kept)`, r.status === 200 && co.scormVersion === '2004' && co.rule === 'count' && co.count === 2 && co.masteryScore === 80 && co.freeRoam === false && co.order.join() === 'cityhall,pizza,clinic' && Array.isArray(co.prereqs.clinic) && cur.data.buildings.pizza.signMatchesName === false && cur.data.buildings.pizza.sign === 'SLICE!', co);
+  // ---- usage events
+  const anon = client(srv.base);
+  r = await anon.req('api/events.php?ping=1');
+  check(`${tag}: v7 events ping is public, CORS-open and says "not collecting" until the admin opts in`, r.status === 200 && r.data.api === 'village-events' && r.data.collecting === false && r.headers.get('access-control-allow-origin') === '*', r.data);
+  const sid = 'a1b2c3d4e5f60718';
+  const post = (body) => anon.req('api/events.php', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, form: JSON.stringify(body) });
+  r = await post({ v: 1, sid, events: [{ k: 'visit', b: 'pizza' }] });
+  check(`${tag}: v7 events are dropped quietly (204) while switched off`, r.status === 204, r.status);
+  const on = JSON.parse(JSON.stringify(cur.data)); on.analytics = { enabled: true, includeLearnerId: false };
+  r = await c.req('api/city.php', { method: 'POST', json: { city: on, baseRev: rev, message: 'Usage on' } }); rev = r.data && r.data.rev;
+  r = await anon.req('api/events.php?ping=1');
+  check(`${tag}: v7 ping says "collecting" once opted in`, r.data && r.data.collecting === true, r.data);
+  const now = Math.floor(Date.now() / 1000);
+  r = await post({ v: 1, sid, learner: 'student-42', events: [{ k: 'visit', b: 'pizza', t: now }, { k: 'visit', b: 'clinic', t: now }, { k: 'scenario_start', b: 'pizza', t: now }, { k: 'module_complete', b: 'pizza', s: 80, t: now }, { k: 'bogus', b: 'pizza' }, { k: 'visit', b: 'not-a-building' }, { k: 'visit', b: '../x' }] });
+  check(`${tag}: v7 events: good ones stored, unknown kinds and buildings dropped`, r.status === 200 && r.data.stored === 4, r.data);
+  r = await post({ v: 1, sid: 'b1b2c3d4e5f60718', events: [{ k: 'visit', b: 'pizza', t: now }, { k: 'module_complete', b: 'clinic', s: 60, t: now }, { k: 'course_complete', b: 'whatever', t: now }] });
+  r = await post({ v: 1, sid: 'NOT-HEX', events: [{ k: 'visit', b: 'pizza' }] });
+  check(`${tag}: v7 events: a malformed visit id is refused`, r.status === 400, r.status);
+  const raw = srv_dump(srv, tag);
+  check(`${tag}: v7 events keep no IP, user agent or learner id (learner off)`, !/127\.0\.0\.1|student-42|Mozilla|node/.test(raw), raw.slice(0, 200));
+  r = await anon.req('api/events.php');
+  check(`${tag}: v7 the usage summary needs a sign-in`, r.status === 401, r.status);
+  const day = new Date().toISOString().slice(0, 10);
+  r = await c.req(`api/events.php?from=${day}&to=${day}`);
+  const sm = r.data || {};
+  check(`${tag}: v7 usage summary: sessions, funnel and per-building counts`, r.status === 200 && sm.sessions === 2 && sm.totals.visit === 3 && sm.buildings.pizza.visit === 2 && sm.buildings.pizza.scenario_start === 1 && sm.buildings.pizza.module_complete === 1 && sm.buildings.pizza.avgScore === 80 && sm.funnel && sm.funnel.length >= 3 && sm.totals.course_complete === 1 && sm.masterSwitch === true, sm);
+  r = await c.req('api/events.php?from=2001-01-01&to=2001-01-31');
+  check(`${tag}: v7 usage summary honours the date range`, r.status === 200 && (r.data.totals.visit || 0) === 0, r.data && r.data.totals);
+  // learner id only as a hash, and only when configured
+  const on2 = JSON.parse(JSON.stringify(on)); on2.analytics.includeLearnerId = true;
+  r = await c.req('api/city.php', { method: 'POST', json: { city: on2, baseRev: rev, message: 'Learner on' } }); rev = r.data && r.data.rev;
+  r = await post({ v: 1, sid: 'c1b2c3d4e5f60718', learner: 'student-42', events: [{ k: 'visit', b: 'pizza', t: now }] });
+  const raw2 = srv_dump(srv, tag);
+  check(`${tag}: v7 with "include learner id" on, only a salted hash is kept`, r.status === 200 && !/student-42/.test(raw2) && /"learner":"[a-f0-9]{16}"/.test(raw2), r.status);
+  r = await c.req('api/events.php?admin=clear', { method: 'POST', json: {} });
+  const after = await c.req(`api/events.php?from=${day}&to=${day}`);
+  check(`${tag}: v7 "Clear usage" empties it (signed in + CSRF)`, r.status === 200 && (after.data.totals.visit || 0) === 0, after.data && after.data.totals);
+  r = await anon.req('api/events.php?admin=clear', { method: 'POST', json: {} });
+  check(`${tag}: v7 clearing usage needs a sign-in`, r.status === 401 || r.status === 403, r.status);
+  // ---- presets
+  r = await anon.req('api/presets.php');
+  check(`${tag}: v7 presets need a sign-in`, r.status === 401, r.status);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'save', name: 'Spring onboarding', city: good } });
+  const slug = r.data && r.data.slug;
+  check(`${tag}: v7 save a preset`, r.status === 200 && slug === 'spring-onboarding' && r.data.presets.length === 1, r.data);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'duplicate', slug, name: 'Branch training' } });
+  check(`${tag}: v7 duplicate a preset`, r.status === 200 && r.data.slug === 'branch-training' && r.data.presets.length === 2, r.data);
+  r = await c.req('api/presets.php?slug=' + slug);
+  check(`${tag}: v7 load a preset (whole city comes back)`, r.status === 200 && r.data.name === 'Spring onboarding' && r.data.city.course.rule === 'count' && r.data.city.buildings.pizza.sign === 'SLICE!', r.status);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'save', name: 'Spring onboarding v2', city: good, slug } });
+  const list = await c.req('api/presets.php');
+  check(`${tag}: v7 overwrite a preset in place; list shows name, who and when`, r.status === 200 && list.data.presets.length === 2 && list.data.presets.some((p) => p.slug === slug && p.name === 'Spring onboarding v2' && p.user === 'todd' && !!p.saved_at), list.data);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'save', name: 'x', city: { buildings: { '../x': {} } } } });
+  check(`${tag}: v7 a preset with a bad city is refused`, r.status === 400, r.status);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'delete', slug: 'branch-training' } });
+  check(`${tag}: v7 delete a preset`, r.status === 200 && r.data.presets.length === 1, r.data);
+  r = await c.req('api/presets.php?slug=..%2F..%2Fconfig');
+  check(`${tag}: v7 preset slugs cannot escape`, r.status === 404 || r.status === 400, r.status);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'delete', slug }, headers: { 'X-CSRF-Token': 'forged' } });
+  check(`${tag}: v7 preset changes need CSRF`, r.status === 403, r.status);
+  // ---- server-built SCORM zip
+  const fz = await fetch(srv.base + 'api/scorm.php', { method: 'POST', headers: { Cookie: c.cookie, 'X-CSRF-Token': c.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: '2004', city: good, vendor: false }) });
+  const zbuf = new Uint8Array(await fz.arrayBuffer());
+  let names = [], man = '', pcity = null;
+  try { const { unzipSync, strFromU8 } = await import(FFLATE); const z = unzipSync(zbuf); names = Object.keys(z); man = strFromU8(z['imsmanifest.xml']); pcity = JSON.parse(strFromU8(z['data/city.json'])); } catch (e) { names = ['unzip failed: ' + e.message]; }
+  check(`${tag}: v7 scorm.php returns a zip with imsmanifest.xml (2004 4th Edition, one SCO)`, fz.status === 200 && /zip/.test(fz.headers.get('content-type') || '') && /2004 4th Edition/.test(man) && (man.match(/adlcp:scormType="sco"/g) || []).length === 1, { st: fz.status, names: names.slice(0, 5) });
+  check(`${tag}: v7 scorm.php zip has the public files only`, names.includes('index.html') && names.includes('js/main.js') && names.includes('data/city.json') && !names.some((n) => /^(admin|api|storage|tools|reference)\/|config(\.sample)?\.php$|\.md$|\.mjs$/.test(n)), names.filter((n) => /^(admin|api|storage)\//.test(n)));
+  check(`${tag}: v7 scorm.php zip pins the course version and lists every file`, pcity && pcity.course.scormVersion === '2004' && names.filter((n) => n !== 'imsmanifest.xml').every((n) => man.includes(`href="${n}"`)), pcity && pcity.course);
+  r = await anon.req('api/scorm.php', { method: 'POST', json: { version: '1.2', city: good } });
+  check(`${tag}: v7 scorm.php needs a sign-in`, r.status === 401 || r.status === 403, r.status);
+}
+const FFLATE = ['/tmp/v7deps/node_modules/fflate/esm/index.mjs', path.join(ROOT, 'node_modules/fflate/esm/index.mjs')].find((p) => fs.existsSync(p)) || 'fflate';
+/** Everything the backend stored about events (files, or the DB rows), as one string for privacy checks. */
+function srv_dump(srv) {
+  const dir = path.join(srv.site, 'storage/events');
+  if (fs.existsSync(dir)) return fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+  try { return execFileSync('php', ['-r', '$c=require getenv("VILLAGE_CONFIG");$d=new PDO($c["db"]["dsn"],$c["db"]["user"]??null,$c["db"]["pass"]??null);echo json_encode($d->query("SELECT * FROM village_events")->fetchAll(PDO::FETCH_ASSOC));'], { env: srv.env }).toString(); } catch (e) { return 'dump failed ' + e.message; }
 }
 
 export async function runSetupTest(check) {

@@ -12,16 +12,19 @@ if (process.argv.includes('--extract')) {
   for (const f of ['town-config', 'layout']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f + '.js'), 'utf8').replace(/\(function \(\) \{/, '(function () { const window = this.window || globalThis.window;'), ctx);
   const V = ctx.window.Village, c = V.townConfig.data, L = V.layout;
   const buildings = {};
-  for (const b of L.BUILDINGS) buildings[b.id] = { name: b.name, category: b.type, sign: b.sign || '', description: '', hidden: false, stats: {}, scenario: {}, model: null };
+  // v7: status replaces hidden; a sign that is just the name in capitals follows the name, a short custom sign keeps its text
+  for (const b of L.BUILDINGS) { const nameSign = String(b.name).toUpperCase().slice(0, 40), own = !!b.sign && b.sign !== nameSign; buildings[b.id] = { name: b.name, category: b.type, status: 'active', signMatchesName: !own, sign: own ? b.sign : nameSign, description: '', stats: {}, scenario: {}, model: null }; }
   // per-building scenario text that differs from its category default
   for (const [id, s] of Object.entries(c.scenarios.byBuilding || {})) if (buildings[id]) buildings[id].scenario = { text: s.text };
-  const city = { schema: 1, rev: 'baked', updatedAt: null,
+  const course = Object.assign({}, c.course); delete course.storageKey; course.title = '';
+  const city = { schema: 2, rev: 'baked', updatedAt: null,
     town: { name: c.town.name, tagline: c.town.tagline },
     economy: c.economy, happiness: c.happiness,
     progress: { xpPerBuilding: c.progress.xpPerBuilding, levels: c.progress.levels },
     overlay: { seed: 7351, residentsScale: 1, workersScale: 1, trafficScale: 1, valueBias: 0, happinessBias: 0 },
     quests: c.quests,
     scenarios: { open: c.scenarios.open, byCategory: c.scenarios.byCategory },
+    labels: c.labels, course, analytics: { enabled: false, includeLearnerId: false },
     buildings };
   fs.writeFileSync(jsonPath, JSON.stringify(city, null, 1) + '\n');
   console.log('extracted', Object.keys(buildings).length, 'buildings');
