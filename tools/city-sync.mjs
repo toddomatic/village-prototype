@@ -1,7 +1,8 @@
 // city-sync.mjs — keeps data/city.json (the editable city) and js/city-default.js (the same data embedded for file://) in step.
 //   node tools/city-sync.mjs            write js/city-default.js from data/city.json
+//   node tools/city-sync.mjs --migrate  (v8) bring data/city.json to schema 3 (theme, sales & support wording, labels, quests, economy) and write js/city-default.js
 //   node tools/city-sync.mjs --extract  (one-off) rebuild data/city.json from the baked-in defaults in layout.js / town-config.js
-import fs from 'fs'; import path from 'path'; import vm from 'vm'; import { fileURLToPath } from 'url';
+import fs from 'fs'; import path from 'path'; import vm from 'vm'; import { fileURLToPath } from 'url'; import { createRequire } from 'module';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jsonPath = path.join(ROOT, 'data/city.json'), jsPath = path.join(ROOT, 'js/city-default.js');
 export const embed = (city) => '/* city-default.js — GENERATED from data/city.json (tools/city-sync.mjs or the admin Publish button). Do not edit by hand.\n * Embedded so a double-clicked index.html (file://) still has the latest city when fetch is unavailable. */\n' +
@@ -9,7 +10,7 @@ export const embed = (city) => '/* city-default.js — GENERATED from data/city.
 if (process.argv.includes('--extract')) {
   const ctx = { window: {}, console }; ctx.window.window = ctx.window; vm.createContext(ctx);
   ctx.window.Village = { CITY: { buildings: {} } };
-  for (const f of ['town-config', 'layout']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f + '.js'), 'utf8').replace(/\(function \(\) \{/, '(function () { const window = this.window || globalThis.window;'), ctx);
+  for (const f of ['theme', 'town-config', 'layout']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f + '.js'), 'utf8').replace(/\(function \(\) \{/, '(function () { const window = this.window || globalThis.window;'), ctx);
   const V = ctx.window.Village, c = V.townConfig.data, L = V.layout;
   const buildings = {};
   // v7: status replaces hidden; a sign that is just the name in capitals follows the name, a short custom sign keeps its text
@@ -29,6 +30,13 @@ if (process.argv.includes('--extract')) {
   fs.writeFileSync(jsonPath, JSON.stringify(city, null, 1) + '\n');
   console.log('extracted', Object.keys(buildings).length, 'buildings');
 }
-const city = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+let city = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+if (process.argv.includes('--migrate') || process.argv.includes('--extract')) {
+  const T = createRequire(import.meta.url)('../js/theme.js');
+  const before = JSON.stringify(city); city = T.migrate(city);
+  const u = city.scenarios && city.scenarios.byCategory && city.scenarios.byCategory.utility;   // the one placeholder that talked about water pressure
+  if (u && /low water pressure/.test(u.text || '')) u.text = 'Placeholder scenario: a customer reports a slow, patchy connection. Practice gathering facts and giving a realistic timeline.';
+  if (JSON.stringify(city) !== before) { city.rev = 'baked'; fs.writeFileSync(jsonPath, JSON.stringify(city, null, 1) + '\n'); console.log('migrated data/city.json to schema', city.schema); }
+}
 fs.writeFileSync(jsPath, embed(city));
 console.log('wrote js/city-default.js', fs.statSync(jsPath).size, 'bytes');

@@ -329,12 +329,12 @@ export async function runV7Tests(check, browser) {
     const { ctx, page, errs } = await openTown(browser, town, { init: 'tour' });
     await page.waitForSelector('#tour:not([hidden])', { timeout: 8000 }).catch(() => {});
     const t0 = await page.evaluate(() => ({ open: !document.getElementById('tour').hidden, step: document.getElementById('tour-step').textContent, text: document.getElementById('tour-text').textContent, focus: document.activeElement && document.activeElement.id }));
-    check('v7 tour: shows on the first visit (step 1 of 4, desktop wording, Next has focus)', t0.open && /1 of 4/.test(t0.step) && /scroll to zoom/.test(t0.text) && t0.focus === 'tour-next', t0);
+    check('v7 tour: shows on the first visit (step 1 of 5, desktop wording, Next has focus)', t0.open && /1 of 5/.test(t0.step) && /scroll to zoom/.test(t0.text) && t0.focus === 'tour-next', t0);
     await page.click('#tour-next');
     await page.evaluate(() => VillageApp.select('pizza')); await page.waitForTimeout(400);
     const t1 = await page.evaluate(() => { const t = document.getElementById('tour').getBoundingClientRect(), blockers = ['#info', '#topbar', '#dock', '#statsbar', '#quest'].map((s) => document.querySelector(s)).filter((e) => e && !e.hidden && getComputedStyle(e).display !== 'none').map((e) => e.getBoundingClientRect()); return { step: document.getElementById('tour-step').textContent, overlap: blockers.some((r) => t.left < r.right && t.right > r.left && t.top < r.bottom && t.bottom > r.top), toastsHeld: !document.querySelector('#toasts .toast.in') }; });
-    check('v7 tour: opening a building moves step 2 on by itself; the tour never covers a panel, and toasts wait', /3 of 4/.test(t1.step) && !t1.overlap && t1.toastsHeld, t1);
-    await page.click('#tour-next'); await page.click('#tour-next'); await page.waitForTimeout(200);
+    check('v7 tour: opening a building moves step 2 on by itself; the tour never covers a panel, and toasts wait', /3 of 5/.test(t1.step) && !t1.overlap && t1.toastsHeld, t1);
+    await page.click('#tour-next'); await page.click('#tour-next'); await page.click('#tour-next'); await page.waitForTimeout(200);
     const t2 = await page.evaluate(() => ({ open: !document.getElementById('tour').hidden, seen: localStorage.getItem('village.tour.v7'), toast: !!document.querySelector('#toasts .toast') }));
     await gotoTown(page, town);
     await page.waitForTimeout(1800);

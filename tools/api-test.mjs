@@ -139,6 +139,7 @@ export async function runApiTests(check, backend) {
     r = await c.req('api/models.php', { method: 'POST', json: { action: 'delete', id: 'pizza' } });
     check(`${tag}: deleting a model backs it up and removes it`, r.status === 200 && r.data.deleted && !fs.existsSync(path.join(srv.site, 'models/pizza.glb')));
     await v7Api(check, tag, c, srv);
+    await v8Api(check, tag, c, srv);
     // logout
     r = await c.req('api/auth.php', { method: 'POST', json: { action: 'logout' } });
     const after = await c.req('api/history.php');
@@ -161,7 +162,7 @@ async function v7Api(check, tag, c, srv) {
   const legacy = JSON.parse(JSON.stringify(city)); legacy.buildings.dental.hidden = true; delete legacy.buildings.dental.status; legacy.buildings.hospital.status = 'soon';
   r = await c.req('api/city.php', { method: 'POST', json: { city: legacy, baseRev: rev, message: 'Statuses' } }); rev = r.data && r.data.rev;
   cur = await c.req('api/city.php');
-  check(`${tag}: v7 hidden:true is saved as status "empty"; "soon" is kept`, r.status === 200 && cur.data.buildings.dental.status === 'empty' && !('hidden' in cur.data.buildings.dental) && cur.data.buildings.hospital.status === 'soon' && cur.data.schema === 2, { st: r.status, d: cur.data.buildings.dental.status });
+  check(`${tag}: v7 hidden:true is saved as status "empty"; "soon" is kept`, r.status === 200 && cur.data.buildings.dental.status === 'empty' && !('hidden' in cur.data.buildings.dental) && cur.data.buildings.hospital.status === 'soon' && cur.data.schema === 3, { st: r.status, d: cur.data.buildings.dental.status });
   const badStatus = JSON.parse(JSON.stringify(cur.data)); badStatus.buildings.pizza.status = 'demolished';
   r = await c.req('api/city.php', { method: 'POST', json: { city: badStatus, baseRev: rev } });
   check(`${tag}: v7 unknown building status is rejected`, r.status === 400, r.status);
@@ -277,4 +278,41 @@ if (process.argv[1] && process.argv[1].endsWith('api-test.mjs')) {
   await runSetupTest(check); await runApiTests(check, 'files'); await runApiTests(check, 'sqlite');
   if (hasMysql()) await runApiTests(check, 'mysql'); else console.log('(MySQL run skipped: set VILLAGE_TEST_MYSQL to include it)');
   console.log(fails ? `${fails} FAILED` : 'all api checks passed'); process.exit(fails ? 1 : 0);
+}
+
+/** v8: theme wording (schema 3), labels.modules, economy.monthlyGoal, wording inside presets. Signed in on entry. */
+async function v8Api(check, tag, c, srv) {
+  let cur = await c.req('api/city.php'); let rev = cur.headers.get('x-village-rev'), r;
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const bads = [
+    ['unknown wording preset', (k) => { k.theme = { preset: 'nope' }; }],
+    ['overlay name over 32 characters', (k) => { k.theme = { preset: 'classic', layers: { traffic: { label: 'x'.repeat(33) } } }; }],
+    ['theme given as a list', (k) => { k.theme = ['a']; }],
+    ['unsafe overlay id', (k) => { k.theme = { preset: 'classic', layers: { 'bad id!': { label: 'x' } } }; }],
+    ['hidden must be true or false', (k) => { k.theme = { preset: 'classic', layers: { tickets: { hidden: 'yes' } } }; }],
+    ['stat tip for a stat that does not exist', (k) => { k.theme = { preset: 'classic', stats: { nope: { tip: 'x' } } }; }],
+    ['course counter label over 24 characters', (k) => { k.labels = { modules: 'y'.repeat(25) }; }],
+    ['unknown stat label key', (k) => { k.labels = { sneaky: 'x' }; }],
+    ['negative sales goal', (k) => { k.economy = Object.assign({}, k.economy, { monthlyGoal: -5 }); }],
+  ];
+  for (const [why, mut] of bads) {
+    const k = clone(cur.data); mut(k);
+    r = await c.req('api/city.php', { method: 'POST', json: { city: k, baseRev: rev } });
+    check(`${tag}: v8 theme validation: ${why} -> 400`, r.status === 400, r.status);
+  }
+  const good = clone(cur.data);
+  good.theme = { preset: 'sales-support', layers: { traffic: { label: 'Late orders', low: 'Smooth', high: 'Backed up', unit: '% late' }, tickets: { hidden: true }, power: { items: ['Backhaul', 'Local', 'Hub'] } }, groups: { sales: 'Revenue & care' }, fields: { tickets: 'Open cases' }, stats: { budget: { tip: 'Sales against the goal' } } };
+  good.labels = Object.assign({}, good.labels, { population: 'Accounts', modules: 'Lessons' }); good.economy = Object.assign({}, good.economy, { monthlyGoal: 650000 });
+  r = await c.req('api/city.php', { method: 'POST', json: { city: good, baseRev: rev, message: 'Wording' } }); rev = r.data && r.data.rev;
+  cur = await c.req('api/city.php'); const t = cur.data.theme || {};
+  check(`${tag}: v8 a themed city saves as schema 3 and comes back as sent (overlay names, legend ends, hidden, groups, building labels, tips)`, r.status === 200 && cur.data.schema === 3 && t.preset === 'sales-support' && t.layers.traffic.label === 'Late orders' && t.layers.traffic.high === 'Backed up' && t.layers.tickets.hidden === true && t.layers.power.items.join() === 'Backhaul,Local,Hub' && t.groups.sales === 'Revenue & care' && t.fields.tickets === 'Open cases' && t.stats.budget.tip === 'Sales against the goal', cur.data.theme);
+  check(`${tag}: v8 stat labels (incl. the course counter) and the monthly sales goal are kept`, cur.data.labels.population === 'Accounts' && cur.data.labels.modules === 'Lessons' && cur.data.economy.monthlyGoal === 650000, { l: cur.data.labels, e: cur.data.economy });
+  const empt = clone(cur.data); empt.theme = { preset: 'classic', layers: {}, groups: {}, fields: {}, names: {}, zones: {} }; empt.labels = {};
+  r = await c.req('api/city.php', { method: 'POST', json: { city: empt, baseRev: rev, message: 'Classic' } }); rev = r.data && r.data.rev;
+  cur = await c.req('api/city.php');
+  check(`${tag}: v8 empty wording parts stay objects, not lists (the file round-trips with the browser)`, r.status === 200 && cur.data.theme.preset === 'classic' && !Array.isArray(cur.data.theme.layers) && !Array.isArray(cur.data.theme.groups) && !Array.isArray(cur.data.labels), cur.data.theme);
+  r = await c.req('api/presets.php', { method: 'POST', json: { action: 'save', name: 'Wording test', city: good } });
+  const slug = r.data && r.data.slug; const pg = slug ? await c.req('api/presets.php?slug=' + slug) : { data: {} };
+  check(`${tag}: v8 a preset carries its wording (theme, labels, sales goal)`, r.status === 200 && pg.data.city && pg.data.city.theme.layers.traffic.label === 'Late orders' && pg.data.city.economy.monthlyGoal === 650000 && pg.data.city.schema === 3, pg.data);
+  if (slug) await c.req('api/presets.php', { method: 'POST', json: { action: 'delete', slug } });
 }

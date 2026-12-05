@@ -17,6 +17,74 @@ const ready = (p) => p.waitForFunction(() => window.VillageAdmin && VillageAdmin
 const previewFrame = (p) => p.frames().find((f) => /embed=admin/.test(f.url()));
 const fitList = (p) => p.evaluate(() => [...document.querySelectorAll('#fit-list li')].map((l) => ({ state: l.className, title: l.querySelector('b').textContent })));
 
+
+// v8: the Wording editor (overlay names / hide, stat labels, building stat labels, presets, Classic town, dirty list, Quests layer select).
+async function wordingAdmin(check, ctx, srv) {
+  const w = await ctx.newPage(); const errs = [];
+  w.on('console', (m) => { if (m.type() === 'error' && !/401|Failed to load resource/.test(m.text())) errs.push(m.text()); }); w.on('pageerror', (e) => errs.push(e.message));
+  w.on('dialog', (d) => d.accept());
+  const openD = () => w.evaluate(() => document.querySelectorAll('details.wording').forEach((d) => { d.open = true; }));
+  const diffText = async () => { await w.click('[data-tab="publish"]'); return w.evaluate(() => document.getElementById('diff').innerText); };
+  try {
+    await w.goto(srv.base + 'admin/?b=pizza'); await ready(w);
+    await w.waitForFunction(() => VillageAdmin.S.user === 'todd', null, { timeout: 30000 }).catch(async () => { await w.click('#btn-signin'); await w.fill('#login-user', 'todd'); await w.fill('#login-pass', 'correct-horse-9'); await w.click('#login-go'); await w.waitForFunction(() => VillageAdmin.S.user === 'todd'); });
+    await w.click('[data-tab="town"]'); await openD();
+    const t0 = await w.evaluate(() => ({ preset: document.getElementById('th-preset').value, ph: document.getElementById('lbl-population').placeholder, ph2: document.getElementById('lbl-happiness').placeholder, ph3: document.getElementById('lbl-budget').placeholder, goal: !!document.getElementById('ed-economy').querySelector('input'), overlays: document.querySelectorAll('details.wording').length, trafficName: document.getElementById('th-traffic-label').placeholder }));
+    check('admin[wording]: Town tab shows the Sales & Support wording with editable stat labels', t0.preset === 'sales-support' && t0.ph === 'Customers' && /satisfaction/i.test(t0.ph2) && /sales/i.test(t0.ph3) && t0.overlays === 11 && /delivery/i.test(t0.trafficName), t0);
+
+    // rename an overlay + a stat label, hide an overlay
+    await w.fill('#th-traffic-label', 'Late drops'); await w.dispatchEvent('#th-traffic-label', 'change');
+    await w.fill('#lbl-population', 'Accounts'); await w.dispatchEvent('#lbl-population', 'change');
+    await w.check('#th-tickets-hidden'); await w.waitForTimeout(200);
+    const d1 = await w.evaluate(() => ({ th: VillageAdmin.S.draft.theme, lbl: VillageAdmin.S.draft.labels, sum: document.querySelector('#th-d-tickets summary').textContent }));
+    check('admin[wording]: renaming an overlay, a stat label and hiding an overlay land in the draft', d1.th.layers.traffic.label === 'Late drops' && d1.lbl.population === 'Accounts' && d1.th.layers.tickets.hidden === true && /hidden/.test(d1.sum), d1);
+    const diff1 = await diffText();
+    check('admin[wording]: the publish diff lists the wording changes in plain words', /overlay “Late drops” edited/.test(diff1) && /Stat label population: — → Accounts/.test(diff1) && /overlay “[^”]+” edited/.test(diff1), diff1);
+
+    // building tab: per-building stat fields follow the labels
+    await w.click('[data-tab="town"]'); await openD(); await w.fill('#th-fields-residents', 'Accounts served'); await w.dispatchEvent('#th-fields-residents', 'change');
+    await w.click('[data-tab="building"]'); await w.click('.bitem[data-id="pizza"]');
+    const st = await w.evaluate(() => [...document.querySelectorAll('#ed-stats label, #ed-stats .field')].map((l) => l.textContent.trim()));
+    check('admin[wording]: Building tab stat fields follow the labels (10 fields, renamed one shows)', st.length >= 10 && st.some((x) => /Accounts served/.test(x)) && st.some((x) => /open tickets|Tickets/i.test(x)), st);
+
+    // quests layer select reads the themed overlay names
+    await w.click('[data-tab="quests"]');
+    const qs = await w.evaluate(() => { const o = []; document.querySelectorAll('#tab-quests select').forEach((s) => { const t = [...s.options].map((x) => x.textContent); if (t.includes('Late drops') || t.includes('Delivery delays') || t.includes('Traffic')) o.push(t); }); return o; });
+    check('admin[wording]: the Quests layer select uses the overlay names (renamed one included, no "Traffic")', qs.length > 0 && qs.every((t) => t.includes('Late drops') && !t.includes('Traffic') && t.includes('Support tickets')), qs[0]);
+
+    // switch to Classic town
+    await w.click('[data-tab="town"]'); await w.selectOption('#th-preset', 'classic'); await w.waitForTimeout(300); await openD();
+    const c1 = await w.evaluate(() => { const d = VillageAdmin.S.draft; return { preset: d.theme.preset, ph: document.getElementById('lbl-population').placeholder, ph3: document.getElementById('lbl-budget').placeholder, q: d.quests.map((q) => q.id).join(), over: JSON.stringify(d.theme.layers || {}), goal: d.economy.monthlyGoal, ecoInputs: document.getElementById('ed-economy').children.length, trafficName: document.getElementById('th-traffic-label').placeholder }; });
+    check('admin[wording]: switching to Classic town restores the town words and quests', c1.preset === 'classic' && c1.ph === 'Population' && /budget/i.test(c1.ph3) && /traffic/i.test(c1.trafficName) && !/Late drops/.test(c1.over) && !/tickets/.test(c1.q) && /bank/.test(c1.q), c1);
+    await w.click('[data-tab="building"]');
+    const st2 = await w.evaluate(() => [...document.querySelectorAll('#ed-stats label, #ed-stats .field')].map((l) => l.textContent.trim()));
+    check('admin[wording]: Classic building stat fields are the town ones (Residents, Property value)', st2.some((x) => /Residents/.test(x)) && st2.some((x) => /Property value/.test(x)) && !st2.some((x) => /Accounts served/.test(x)), st2);
+    const diff2 = await diffText();
+    check('admin[wording]: the diff mentions the preset switch', /Wording preset: sales-support → classic/.test(diff2), diff2);
+
+    // built-in presets list in the Presets tab
+    await w.click('[data-tab="presets"]');
+    const bi = await w.evaluate(() => [...document.querySelectorAll('#presets-builtin li[data-builtin]')].map((l) => l.getAttribute('data-builtin') + ':' + l.textContent.replace(/\s+/g, ' ').trim()));
+    check('admin[wording]: Presets tab lists the built-in Sales & Support and Classic town wording', bi.length === 2 && bi.some((x) => /^sales-support:.*Sales/.test(x)) && bi.some((x) => /^classic:.*Classic town/.test(x)), bi);
+    await w.click('#presets-builtin li[data-builtin="sales-support"] [data-act="load wording"]'); await w.waitForTimeout(400);
+    const c2 = await w.evaluate(() => { const d = VillageAdmin.S.draft; return { preset: d.theme.preset, q: d.quests.length, goal: d.economy.monthlyGoal }; });
+    check('admin[wording]: "Load wording" brings Sales & Support back (quests and sales goal included)', c2.preset === 'sales-support' && c2.q === 12 && c2.goal === 500000, c2);
+    await w.click('#presets-builtin li[data-builtin="classic"] [data-act="load wording"]'); await w.waitForTimeout(300);
+    check('admin[wording]: "Load wording" for Classic town works too', await w.evaluate(() => VillageAdmin.S.draft.theme.preset === 'classic'));
+
+    // undo steps back; the sparse override saved by publish passes the server
+    await w.click('[data-tab="town"]'); await w.selectOption('#th-preset', 'sales-support'); await w.waitForTimeout(200); await openD();
+    await w.fill('#th-traffic-label', 'Late drops'); await w.dispatchEvent('#th-traffic-label', 'change');
+    await w.click('[data-tab="publish"]'); await w.fill('#pub-msg', 'Wording check'); await w.click('#pub-go'); await w.waitForSelector('#pub-status.ok', { timeout: 30000 });
+    const saved = JSON.parse(fs.readFileSync(path.join(srv.site, 'data/city.json'), 'utf8'));
+    check('admin[wording]: publish saves the wording (preset + sparse overrides, schema 3)', saved.schema === 3 && saved.theme.preset === 'sales-support' && saved.theme.layers.traffic.label === 'Late drops' && Object.keys(saved.theme.layers).length === 1 && !saved.labels.population, saved.theme);
+    const pub = await ctx.newPage(); await pub.goto(srv.base); await pub.waitForFunction(() => window.VillageApp && VillageApp.frames() > 0, null, { timeout: 90000 });
+    const ptxt = await pub.evaluate(() => ({ legend: Village.theme.current.layers.traffic.label, lbl: document.getElementById('lbl-pop') ? document.getElementById('lbl-pop').textContent : document.querySelector('.stat-label, #stats') && document.querySelector('.stat-label, #stats').textContent }));
+    check('admin[wording]: the public page speaks the published wording', ptxt.legend === 'Late drops', ptxt); await pub.close();
+    check('admin[wording]: no console errors', errs.length === 0, errs);
+  } finally { await w.close(); }
+}
+
 async function phpAdmin(check, browser) {
   const srv = await startPhp('files');
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -113,6 +181,8 @@ async function phpAdmin(check, browser) {
     check('admin[php]: public site reads api/city.php and shows the published model', ps.src === 'api' && ps.name === 'Slice House Pizza & Pasta' && ps.m === 'ready' && ps.town === 'Maple Hollow' && !ps.exp, ps);
     check('admin[php]: public site with a model stays inside the budget', ps.perf.drawCalls <= 200 && ps.perf.triangles <= 120000, { draws: ps.perf.drawCalls, tris: ps.perf.triangles });
     await pub.close();
+
+    await wordingAdmin(check, ctx, srv);
 
     // export / import / history restore
     const [ex] = await Promise.all([p.waitForEvent('download'), p.click('#exp-json')]);
