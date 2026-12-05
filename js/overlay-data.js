@@ -9,8 +9,12 @@
  *   V.overlayData.setProvider(fn)   fn(simulatedData, layout) may return replacement/merged data (e.g. from a real feed);
  *                                   call it BEFORE the first layer is switched on (or call V.overlays.refresh()).
  *
+ * v8: every label, legend entry and unit comes from the theme (js/theme.js), so the same layers read as 'Delivery delays' or 'Traffic'.
+ *
  * Data contract (all coordinates are world metres, [x, z]):
- *   buildings[id] = { zone, residents, workers, daytime, value 0-100, happiness 0-100, powerKw, waterM3, trips, traffic 0-1 }
+ *   buildings[id] = { zone, residents, workers, daytime, value 0-100, happiness 0-100, powerKw, waterM3, trips, traffic 0-1,
+ *                     v8: tickets, leads, late 0-100, signal 0-100, churn 0-100, bandwidth Mbps, acct $k/mo, plan, delivery }
+ *   network       = { outages:[{road,name,pts,x,z,near}], downNodes:[[x,z]..], links, healthy }   (v8: status red/green on the backbone)
  *   roads[]       = { id, name, cls:'arterial'|'collector'|'local', closed, pts:[[x,z]..], s:[metres..], load:[0-1..] }
  *   hotspots[]    = { name, x, z, load }
  *   power         = { substation:{x,z,w,d}, poles:[{x,z,road,trunk}], lines:[{kind:'trunk'|'feeder'|'link'|'drop', pts:[[x,z,y]..]}] }
@@ -21,31 +25,38 @@
   const V = (window.Village = window.Village || {});
   const L = V.layout;
   // Tuning from the editable city (data/city.json -> overlay): seed + simple scales/biases on the simulated numbers.
-  const TUNE = Object.assign({ seed: 7351, residentsScale: 1, workersScale: 1, trafficScale: 1, valueBias: 0, happinessBias: 0 }, ((V.CITY || V.CITY_DEFAULT || {}).overlay) || {});
+  const TUNE = Object.assign({ seed: 7351, residentsScale: 1, workersScale: 1, trafficScale: 1, valueBias: 0, happinessBias: 0 }, ((V.theme && V.theme.city) || V.CITY || V.CITY_DEFAULT || {}).overlay || {});
+  const TH = (V.theme && V.theme.current) || { layers: {}, groups: {}, zones: {}, names: {}, labels: {} };
   const SEED = Math.floor(+TUNE.seed) || 7351;
 
   // ---- layer configuration (colours: creativeitches accents; green/red are never used) ---------------------------
   const GROUPS = [
-    { id: 'utilities', label: 'Utilities' },
-    { id: 'people', label: 'People & places' },
-    { id: 'movement', label: 'Movement & land' },
+    { id: 'utilities', label: TH.groups.utilities || 'Utilities' },
+    { id: 'people', label: TH.groups.people || 'People & places' },
+    { id: 'movement', label: TH.groups.movement || 'Movement & land' },
+    { id: 'sales', label: TH.groups.sales || 'Sales & support' },
   ];
   const RAMPS = {
     density:   ['#2a1b4d', '#8b5cf6', '#d946ef', '#fb923c', '#fde68a'],
     value:     ['#1e1b4b', '#6366f1', '#a78bfa', '#f472b6', '#facc15'],
     happiness: ['#334155', '#3b82f6', '#22d3ee', '#a5f3fc', '#f9a8d4'],
     traffic:   ['#22d3ee', '#facc15', '#ea580c', '#d946ef'],
+    signal:    ['#312e81', '#6366f1', '#22d3ee', '#a5f3fc', '#f0fdfa'],
+    tickets:   ['#1e1b4b', '#6366f1', '#d946ef', '#fb923c', '#fde68a'],
+    leads:     ['#164e63', '#22d3ee', '#a78bfa', '#f0abfc', '#fde68a'],
+    churn:     ['#334155', '#8b5cf6', '#d946ef', '#fb923c', '#fde68a'],
   };
+  const STATUS = { ok: '#22c55e', okPale: '#86efac', down: '#ef4444', downPale: '#fca5a5' };   // v8: the ONLY green and red in the app: network status
   const ZONES = {
-    residential: { label: 'Residential',            color: '#a5b4fc' },
-    commercial:  { label: 'Commercial',             color: '#d946ef' },
-    civic:       { label: 'Civic & institutional',  color: '#3b82f6' },
-    industrial:  { label: 'Industrial, auto & works', color: '#facc15' },
+    residential: { label: TH.zones.residential || 'Residential',            color: '#a5b4fc' },
+    commercial:  { label: TH.zones.commercial || 'Commercial',             color: '#d946ef' },
+    civic:       { label: TH.zones.civic || 'Civic & institutional',  color: '#3b82f6' },
+    industrial:  { label: TH.zones.industrial || 'Industrial, auto & works', color: '#facc15' },
   };
   const ZONE_OF = { residential: 'residential', retail: 'commercial', food: 'commercial', hospitality: 'commercial', finance: 'commercial',
     fitness: 'commercial', services: 'commercial', medical: 'civic', education: 'civic', civic: 'civic', utility: 'industrial', auto: 'industrial', construction: 'industrial' };
 
-  const LAYERS = [
+  const BASE_LAYERS = [
     { id: 'power',      key: '1', group: 'utilities', label: 'Power grid',       desc: 'Substation, poles and feeder lines', color: '#facc15', underground: false,
       legend: { type: 'lines', items: [{ color: '#facc15', label: 'Trunk line', w: 3 }, { color: '#fde68a', label: 'Feeder / service drop', w: 1.5 }, { color: '#facc15', label: 'Substation', dot: true }] } },
     { id: 'water',      key: '2', group: 'utilities', label: 'Water mains',      desc: 'Pipes under an x-ray ground, valves, hydrants', color: '#22d3ee', underground: true,
@@ -62,7 +73,28 @@
       legend: { type: 'ramp', stops: RAMPS.traffic, low: 'Free flow', high: 'Jammed', note: 'Streaks slow down and bunch up as load rises' } },
     { id: 'zoning',     key: '8', group: 'movement', label: 'Land use',          desc: 'Residential · commercial · civic · industrial', color: '#3b82f6',
       legend: { type: 'swatches', items: Object.keys(ZONES).map((k) => ({ color: ZONES[k].color, label: ZONES[k].label })) } },
+    // v8: three layers for the sales & support theme (the Classic town theme hides them)
+    { id: 'tickets',    key: '9', group: 'sales', label: 'Support tickets',      desc: 'Open cases per building, as a heat map', color: '#fb923c',
+      legend: { type: 'ramp', stops: RAMPS.tickets, low: 'None', high: 'Busy', note: 'Bars: open tickets per building' } },
+    { id: 'leads',      key: '0', group: 'sales', label: 'Sales opportunities',  desc: 'Open leads, shown as glowing beacons', color: '#22d3ee',
+      legend: { type: 'ramp', stops: RAMPS.leads, low: 'Few', high: 'Hot', note: 'Beacon height: open leads' } },
+    { id: 'churn',      key: 'c', group: 'sales', label: 'Churn risk',           desc: 'Customers who might be thinking of leaving', color: '#d946ef',
+      legend: { type: 'ramp', stops: RAMPS.churn, low: 'Settled', high: 'At risk', note: 'Estimated chance of leaving, 0–100%' } },
   ];
+  /** Apply the theme's words to one base layer (label, description, legend text, unit; hidden layers are dropped below). */
+  function themed(base) {
+    const o = TH.layers[base.id] || {}, l = Object.assign({}, base, { baseLabel: base.label, unit: o.unit || '', status: !!o.status });
+    for (const k of ['label', 'desc']) if (o[k]) l[k] = o[k];
+    const lg = Object.assign({}, base.legend);
+    if (o.low && lg.type === 'ramp') lg.low = o.low;
+    if (o.high && lg.type === 'ramp') lg.high = o.high;
+    if (o.note) lg.note = o.note;
+    if (lg.items) lg.items = lg.items.map((it, i) => Object.assign({}, it, o.items && o.items[i] ? { label: o.items[i] } : {}));
+    if (o.status && base.id === 'water') { lg.items = lg.items.map((it, i) => Object.assign({}, it, [{ color: STATUS.ok }, { color: STATUS.down }, { color: STATUS.okPale }][i] || {})); lg.items[1].dash = false; }
+    if (base.id === 'power' && o.low) { lg.ramp = { stops: RAMPS.signal, low: o.low, high: o.high || 'Strong' }; }
+    l.legend = lg; return l;
+  }
+  const LAYERS = BASE_LAYERS.filter((b) => !(TH.layers[b.id] || {}).hidden).map(themed);
 
   // ---- small helpers -----------------------------------------------------------------------------------------------
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -296,6 +328,24 @@
       mains: wp.mains, nodes: wp.nodes, hydrants: wp.hydrants };
     const sewer = { facilities: [{ id: 'sewer-plant', label: 'Wastewater plant', ...sewerPlant }], mains: sp2.mains, nodes: sp2.nodes, hydrants: [] };
 
+    // ---- v8: network status (healthy / outage) on the backbone, from a separate seeded stream so nothing above moves
+    const rn = V.rng(SEED ^ 0x6e37);
+    const slicePoly = (pts, s0, s1) => { const out = [], tot = polyLen(pts); s0 = clamp(s0, 0, tot); s1 = clamp(s1, 0, tot); out.push(at(pts, s0)); let acc = 0;
+      for (let i = 0; i < pts.length - 1; i++) { const l = dist(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]); if (acc + l > s0 && acc + l < s1) out.push({ x: pts[i + 1][0], z: pts[i + 1][1] }); acc += l; }
+      out.push(at(pts, s1)); return out.map((p) => [p.x, p.z]); };
+    const outages = [], downNodes = [];
+    const backbone = water.mains.filter((m) => m.kind === 'main' && m.road);
+    const wantOut = Math.min(2, backbone.length);
+    for (let k = 0, tries = 0; k < wantOut && tries < 40; tries++) {
+      const m = backbone[Math.floor(rn() * backbone.length)], len = polyLen(m.pts); if (len < 60 || outages.some((o) => o.road === m.road)) continue;
+      const a = len * (0.2 + 0.5 * rn()), span = 22 + 16 * rn(), pts = slicePoly(m.pts, a, a + span), mid = at(m.pts, a + span / 2);
+      let near = null, nd = 1e9; for (const q of Object.values(stats)) { const d = dist(mid.x, mid.z, q.cx, q.cz); if (d < nd) { nd = d; near = q; } }
+      const rd = roads.find((r) => r.id === m.road);
+      outages.push({ road: m.road, name: (rd ? rd.name.replace(/ \(.*\)/, '') : 'Backbone') + ' link', pts, x: mid.x, z: mid.z, near: near ? near.rec.id : null }); k++;
+    }
+    for (const n of water.nodes) for (const o of outages) if (nearestOnPoly(o.pts, n[0], n[1]).d < 3) { downNodes.push(n); break; }
+    const network = { outages, downNodes, links: backbone.length, healthy: backbone.length - outages.length };
+
     // ---- city tuning + per-building overrides (admin dashboard)
     const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
     const rs = clamp(num(+TUNE.residentsScale, 1), 0, 10), ws = clamp(num(+TUNE.workersScale, 1), 0, 10), ts = clamp(num(+TUNE.trafficScale, 1), 0, 3);
@@ -309,18 +359,31 @@
       for (const f of ['residents', 'workers']) if (typeof o[f] === 'number' && isFinite(o[f]) && o[f] >= 0) s[f] = Math.round(o[f]);
       for (const f of ['value', 'happiness']) if (typeof o[f] === 'number' && isFinite(o[f])) s[f] = clamp(o[f], 0, 100);
       s.daytime = Math.round(s.residents * 0.45 + s.workers + s.trips * 4);
+      // v8 sales & support model: all derived from the numbers above (plus a separate seeded stream), then per-building overrides win
+      const r = s.rec, dSub = dist(s.cx, s.cz, subst.x, subst.z);
+      s.late = clamp(Math.round(s.traffic * 100 * (0.7 + 0.5 * rn())), 0, 100);
+      s.signal = clamp(Math.round(97 - 44 * (1 - Math.exp(-dSub / 150)) + (rn() - 0.5) * 10), 15, 100);
+      s.bandwidth = r.style === 'house' ? 300 : r.style === 'apartment' ? 1000 : s.workers < 12 ? 500 : s.workers < 40 ? 1000 : s.workers < 120 ? 2000 : 5000;
+      s.tickets = Math.round((s.residents * 0.16 + s.workers * 0.2 + s.trips * 1.2) * (1.15 - s.happiness / 100) * (0.7 + 0.9 * s.traffic) * (0.8 + 0.4 * rn()));
+      s.leads = Math.round((s.workers * 0.04 + s.trips * 0.9 + (s.zone === 'commercial' ? 2 : 0)) * (0.6 + 0.8 * rn()) * (0.5 + s.value / 100));
+      s.churn = clamp(Math.round(0.95 * (100 - s.happiness) - 14 + s.tickets * 0.8 + s.late * 0.15 + (rn() - 0.5) * 8), 2, 95);
+      for (const f of ['late', 'signal', 'churn']) if (typeof o[f] === 'number' && isFinite(o[f])) s[f] = clamp(Math.round(o[f]), 0, 100);
+      for (const f of ['tickets', 'leads', 'bandwidth']) if (typeof o[f] === 'number' && isFinite(o[f]) && o[f] >= 0) s[f] = Math.round(o[f]);
+      s.acct = Math.round((s.residents * 0.05 + s.workers * 0.14 + 1.2) * (0.55 + s.value / 100) * 10) / 10;      // account value, $k per month
+      s.plan = s.bandwidth >= 2000 ? 'Enterprise' : s.bandwidth >= 1000 ? 'Pro' : s.bandwidth >= 500 ? 'Plus' : 'Starter';
+      s.delivery = s.late >= 45 ? 'late' : s.late >= 25 ? 'watch' : 'on-time';
     }
-    let data = { seed: SEED, zones: ZONES, buildings: stats, roads, hotspots, crossings: crossings.map((c) => ({ x: c.x, z: c.z })), power, water, sewer };
+    let data = { seed: SEED, zones: ZONES, buildings: stats, roads, hotspots, crossings: crossings.map((c) => ({ x: c.x, z: c.z })), power, water, sewer, network };
     if (typeof provider === 'function') { const out = provider(data, L); if (out) data = out; }
     return (cache = data);
   }
 
   V.overlayData = {
-    LAYERS, GROUPS, RAMPS, ZONES, SEED, simulate,
+    LAYERS, GROUPS, RAMPS, ZONES, STATUS, SEED, simulate, theme: TH,
     setProvider(fn) { provider = fn; cache = null; },
     reset() { cache = null; },
     /** Plain stat sheet for one building (used by the info panel). */
-    buildingStats(id) { const s = simulate().buildings[id]; if (!s) return null; return { zone: s.zone, residents: s.residents, workers: s.workers, daytime: s.daytime, value: s.value, happiness: s.happiness, powerKw: s.powerKw, waterM3: s.waterM3, traffic: s.traffic }; },
+    buildingStats(id) { const s = simulate().buildings[id]; if (!s) return null; return { zone: s.zone, residents: s.residents, workers: s.workers, daytime: s.daytime, value: s.value, happiness: s.happiness, powerKw: s.powerKw, waterM3: s.waterM3, traffic: s.traffic, tickets: s.tickets, late: s.late, signal: s.signal, bandwidth: s.bandwidth, leads: s.leads, churn: s.churn, acct: s.acct, plan: s.plan, delivery: s.delivery }; },
     helpers: { clamp, dist, at, offsetPoly, polyLen, nearestOnPoly },
   };
 })();

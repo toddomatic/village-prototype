@@ -12,7 +12,9 @@
 (function () {
   const V = (window.Village = window.Village || {});
   const T = window.THREE;
-  const D = V.overlayData, L = V.layout;
+  const D = V.overlayData, L = V.layout, TH = D.theme || { layers: {}, names: {}, fields: {}, labels: {}, stats: {}, card: [] };
+  const nameOf = (id, fallback) => TH.names[id] || fallback;
+  const unitOf = (id) => ((TH.layers[id] || {}).unit) || '';
   const $ = (id) => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -215,7 +217,7 @@
       for (const f of list) {
         if (!f.tower) { g.rect(f.x, f.z, f.w, f.d, 0.62, col, 0.28); g.outline(f.x, f.z, f.w, f.d, 0.64, 0.7, col, 0.95); g.box(f.x - f.w * 0.22, 0.6, f.z, f.w * 0.25, 2.4, f.d * 0.5, col, 0.8); g.box(f.x + f.w * 0.2, 0.6, f.z - f.d * 0.1, f.w * 0.22, 1.6, f.d * 0.4, col, 0.7); }
         g.beam(f.x, f.z, f.tower ? 1.4 : 1.1, 0.7, 22, col, 0.5); g.diamond(f.x, f.tower ? 36 : 25.5, f.z, 1.1, col, 0.95);
-        addLabel(layer, f.label, f.x, f.tower ? 39 : 29, f.z, hex);
+        addLabel(layer, nameOf(f.id === 'sub' ? 'substation' : f.id, f.label), f.x, f.tower ? 39 : 29, f.z, hex);
       }
       const m = g.mesh(true); m.renderOrder = 24; return m;
     }
@@ -237,10 +239,14 @@
       place(pm, d.poles, (o, p) => { o.position.set(p.x, 0.1, p.z); o.rotation.set(0, 0, 0); o.scale.set(1, p.trunk ? 1.2 : 1, 1); });
       const am = instanced(new T.BoxGeometry(2.1, 0.2, 0.2), '#facc15', d.poles.length, 'power-arms');
       place(am, d.poles, (o, p) => { o.position.set(p.x, p.trunk ? 8.6 : 7.1, p.z); o.rotation.set(0, p.rot || 0, 0); o.scale.set(p.trunk ? 1.4 : 1, 1, 1); });
+      const lc = cfgOf('power'), cov = lc && lc.legend && lc.legend.ramp;
+      if (cov) { const S = stats(); grp.add(weightedAverageField((s) => s.signal, D.RAMPS.signal, 30, 100, 0.6, 0.5)); addLabel('power', 'Weakest signal: ' + S.reduce((a, b) => (b.signal < a.signal ? b : a)).rec.name, S.reduce((a, b) => (b.signal < a.signal ? b : a)).cx, 6, S.reduce((a, b) => (b.signal < a.signal ? b : a)).cz, '#a5f3fc'); }
       grp.add(hm, cm, pm, am, facilityMarkers('power', [{ id: 'sub', label: 'Substation', ...d.substation }], '#facc15', '#facc15'));
     };
 
     function pipeLayer(grp, id, net, hex, paleHex, dashMain) {
+      const status = id === 'water' && !!(cfgOf('water') || {}).status;
+      if (status) { hex = D.STATUS.ok; paleHex = D.STATUS.okPale; }
       const col = new T.Color(hex), pale = new T.Color(paleHex), core = [], halo = [];
       const yMain = id === 'water' ? 0.58 : 0.52;
       for (const m of net.mains) {
@@ -253,6 +259,17 @@
       const nodes = instanced(new T.CylinderGeometry(0.95, 0.95, 0.5, 14), id === 'water' ? '#a5f3fc' : '#ddd6fe', net.nodes.length, id + '-nodes');
       place(nodes, net.nodes, (o, p) => { o.position.set(p[0], yMain + 0.1, p[1]); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); });
       grp.add(hm, cm, nodes);
+      if (status) {   // outages: red ribbons and red nodes on top of the green backbone (status colours are the only green and red in the app)
+        const net2 = getData().network, red = new T.Color(D.STATUS.down), redPale = new T.Color(D.STATUS.downPale);
+        const oc = net2.outages.map((o) => ({ pts: o.pts, y: yMain + 0.08, width: 1.5, color: redPale })), oh = net2.outages.map((o) => ({ pts: o.pts, y: yMain + 0.06, width: 5.2, color: red }));
+        const ohm = new T.Mesh(ribbonGeo(oh), ribbonMat({ color: D.STATUS.down, alpha: 0.32, core: 0, additive: true })); ohm.renderOrder = 23;
+        const ocm = new T.Mesh(ribbonGeo(oc), ribbonMat({ color: '#ffffff', alpha: 0.98, core: 0.7 })); ocm.renderOrder = 24;
+        grp.add(ohm, ocm);
+        if (net2.downNodes.length) { const dn = instanced(new T.CylinderGeometry(1.25, 1.25, 0.6, 14), D.STATUS.down, net2.downNodes.length, 'network-down-nodes'); place(dn, net2.downNodes, (o, p) => { o.position.set(p[0], yMain + 0.25, p[1]); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); }); grp.add(dn); }
+        net2.outages.forEach((o) => addLabel('water', nameOf('outage', 'Outage') + ' · ' + o.name, o.x, 5, o.z, D.STATUS.downPale));
+        grp.add(facilityMarkers(id, net.facilities, hex, hex));
+        return;
+      }
       if (net.hydrants.length) { const h = instanced(new T.CylinderGeometry(0.42, 0.55, 1.5, 10).translate(0, 0.75, 0), '#ffffff', net.hydrants.length, 'hydrants'); place(h, net.hydrants, (o, p) => { o.position.set(p[0], 0.2, p[1]); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); }); grp.add(h); }
       grp.add(facilityMarkers(id, net.facilities, hex, hex));
     }
@@ -299,23 +316,42 @@
       const m = g.mesh(false); m.renderOrder = 23; grp.add(m);
     }
 
-    builders.population = (grp) => {
-      const S = stats(), vals = S.map((s) => s.residents).filter((v) => v > 0).sort((a, b) => a - b), max = vals[vals.length - 1] || 1;
-      const ramp = D.RAMPS.density;
-      grp.add(weightedDensity(S, ramp));
-      const res = S.filter((s) => s.residents > 0), c = new T.Color();
-      roofLayer(grp, 'population', (s, col) => rampColor(ramp, Math.sqrt(s.residents / max), col), (s) => s.residents > 0);
-      const bars = instanced(new T.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), '#ffffff', res.length, 'pop-bars');
-      place(bars, res, (o, s, i) => { const hgt = 2.5 + 26 * Math.sqrt(s.residents / max); o.position.set(s.cx, s.rec._bbox.max[1] + 0.4, s.cz); o.rotation.set(0, 0, 0); o.scale.set(1.5, hgt, 1.5); bars.setColorAt(i, rampColor(ramp, Math.sqrt(s.residents / max), c)); });
+    /** counts per building as a smooth heat map + roof tiles + bars (customer density, support tickets) */
+    function heatBars(grp, id, key, ramp, noun, hex) {
+      const S = stats(), vals = S.map((s) => s[key]).filter((v) => v > 0).sort((a, b) => a - b), max = vals[vals.length - 1] || 1;
+      grp.add(weightedDensity(S, ramp, key));
+      const res = S.filter((s) => s[key] > 0), c = new T.Color();
+      roofLayer(grp, id, (s, col) => rampColor(ramp, Math.sqrt(s[key] / max), col), (s) => s[key] > 0);
+      const bars = instanced(new T.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), '#ffffff', res.length, id + '-bars');
+      place(bars, res, (o, s, i) => { const hgt = 2.5 + 26 * Math.sqrt(s[key] / max); o.position.set(s.cx, s.rec._bbox.max[1] + 0.4, s.cz); o.rotation.set(0, 0, 0); o.scale.set(1.5, hgt, 1.5); bars.setColorAt(i, rampColor(ramp, Math.sqrt(s[key] / max), c)); });
       bars.instanceColor.needsUpdate = true; bars.renderOrder = 25; grp.add(bars);
-      for (const s of res.slice().sort((a, b) => b.residents - a.residents).slice(0, 3)) addLabel('population', s.residents + ' residents', s.cx, s.rec._bbox.max[1] + 30, s.cz, '#d946ef');
+      for (const s of res.slice().sort((a, b) => b[key] - a[key]).slice(0, 3)) addLabel(id, s[key] + ' ' + noun, s.cx, s.rec._bbox.max[1] + 30, s.cz, hex);
+    }
+    builders.population = (grp) => heatBars(grp, 'population', 'residents', D.RAMPS.density, unitOf('population') || 'residents', '#d946ef');
+    builders.tickets = (grp) => heatBars(grp, 'tickets', 'tickets', D.RAMPS.tickets, 'open ' + (unitOf('tickets') || 'tickets'), '#fb923c');
+    builders.leads = (grp) => {
+      const S = stats().filter((s) => s.leads > 0), max = Math.max(1, ...S.map((s) => s.leads)), ramp = D.RAMPS.leads, g = new Glow(), c = new T.Color();
+      for (const s of S) {
+        const t = Math.sqrt(s.leads / max), h = 5 + 26 * t, rr = L.rectOf(s.rec), top = s.rec._bbox.max[1] + 0.4; rampColor(ramp, 0.25 + 0.75 * t, c);
+        g.rect(s.cx, s.cz, rr.maxX - rr.minX - 0.8, rr.maxZ - rr.minZ - 0.8, top, c, 0.34); g.outline(s.cx, s.cz, rr.maxX - rr.minX - 0.4, rr.maxZ - rr.minZ - 0.4, top + 0.02, 0.4, c, 0.95);
+        g.beam(s.cx, s.cz, 1.0 + 0.8 * t, top, h, c, 0.7); g.diamond(s.cx, top + h + 2.2, s.cz, 0.9 + 0.7 * t, c, 0.98);
+      }
+      const m = g.mesh(true); m.renderOrder = 24; grp.add(m);
+      for (const s of S.slice().sort((a, b) => b.leads - a.leads).slice(0, 3)) addLabel('leads', s.leads + ' open ' + (unitOf('leads') || 'leads'), s.cx, s.rec._bbox.max[1] + 40, s.cz, '#22d3ee');
     };
-    function weightedDensity(S, ramp) {
-      const src = S.filter((s) => s.residents > 0);
+    builders.churn = (grp) => {
+      const S = stats(), vs = S.map((s) => s.churn), lo = Math.min(...vs), hi = Math.max(...vs, lo + 1), ramp = D.RAMPS.churn;
+      grp.add(weightedAverageField((s) => s.churn, ramp, lo, hi, 0.7, 0.5));
+      roofLayer(grp, 'churn', (s, col) => rampColor(ramp, (s.churn - lo) / (hi - lo), col));
+      for (const s of S.slice().sort((a, b) => b.churn - a.churn).slice(0, 3)) addLabel('churn', s.churn + '% · ' + s.rec.name, s.cx, s.rec._bbox.max[1] + 12, s.cz, '#d946ef');
+    };
+    function weightedDensity(S, ramp, key) {
+      key = key || 'residents';
+      const src = S.filter((s) => s[key] > 0);
       return fieldPlane(0.46, (px, w, h, X, Z) => {
         const acc = new Float32Array(w * h), res = w / (boundsPlane().maxX - boundsPlane().minX), P = boundsPlane();
         for (const s of src) {
-          const sig = 6 + Math.sqrt(s.rec.w * s.rec.d) * 0.55, rad = sig * 2.8, inv = 1 / (2 * sig * sig), amp = s.residents / (sig * sig);
+          const sig = 6 + Math.sqrt(s.rec.w * s.rec.d) * 0.55, rad = sig * 2.8, inv = 1 / (2 * sig * sig), amp = s[key] / (sig * sig);
           const i0 = Math.max(0, Math.floor((s.cx - rad - P.minX) * res)), i1 = Math.min(w - 1, Math.ceil((s.cx + rad - P.minX) * res));
           const j0 = Math.max(0, Math.floor((s.cz - rad - P.minZ) * res)), j1 = Math.min(h - 1, Math.ceil((s.cz + rad - P.minZ) * res));
           for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) acc[j * w + i] += amp * Math.exp(-((X(i) - s.cx) ** 2 + (Z(j) - s.cz) ** 2) * inv);
@@ -366,7 +402,7 @@
       const hg = new T.BufferGeometry(); hg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); hg.setAttribute('aUv', new T.Float32BufferAttribute(uv, 2)); hg.setAttribute('aL', new T.Float32BufferAttribute(ld, 1)); hg.computeBoundingSphere();
       const hm = new T.Mesh(hg, new T.ShaderMaterial({ uniforms: { uTime: timeU, uC0: hotUniforms.uC0, uC1: hotUniforms.uC1, uC2: hotUniforms.uC2, uC3: hotUniforms.uC3 }, vertexShader: HOT_VERT, fragmentShader: HOT_FRAG, transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, blending: T.AdditiveBlending }));
       hm.renderOrder = 21; grp.add(hm);
-      d.hotspots.slice(0, 3).forEach((h, i) => addLabel('traffic', `#${i + 1} ${h.name} · ${Math.round(h.load * 100)}%`, h.x, 4, h.z, rampColor(D.RAMPS.traffic, h.load).getStyle()));
+      d.hotspots.slice(0, 3).forEach((h, i) => addLabel('traffic', `#${i + 1} ${h.name} · ${Math.round(h.load * 100)}%${unitOf('traffic') ? ' ' + unitOf('traffic') : ''}`, h.x, 4, h.z, rampColor(D.RAMPS.traffic, h.load).getStyle()));
     };
 
     // ---- x-ray ground grid, shown while any underground layer is on ----------------------------------------------------
@@ -437,7 +473,7 @@
       }
       const foot = document.createElement('div'); foot.className = 'pf';
       const clr = document.createElement('button'); clr.className = 'ghost'; clr.textContent = 'Clear all'; clr.onclick = () => clear();
-      foot.append(clr); const hint = document.createElement('small'); hint.textContent = 'Keys 1–8 toggle · G opens this panel'; foot.append(hint); panel.appendChild(foot);
+      foot.append(clr); const hint = document.createElement('small'); hint.textContent = 'Press a row’s key to toggle · G opens this panel'; foot.append(hint); panel.appendChild(foot);
     }
     function syncUI() {
       D.LAYERS.forEach((l) => { const r = rows[l.id]; if (r) { r.classList.toggle('on', isOn(l.id)); r.setAttribute('aria-checked', String(isOn(l.id))); } });
@@ -459,6 +495,15 @@
           const ul = document.createElement('ul');
           for (const it of lg.items) { const li = document.createElement('li'); const sw = document.createElement('i'); sw.className = it.dot ? 'dot' : 'ln'; sw.style.setProperty('--k', it.color); if (it.w) sw.style.setProperty('--w', it.w + 'px'); if (it.dash) sw.classList.add('dash'); li.appendChild(sw); li.appendChild(document.createTextNode(it.label)); ul.appendChild(li); }
           sec.appendChild(ul);
+          if (lg.ramp) {
+            const bar = document.createElement('div'); bar.className = 'ramp'; bar.style.background = `linear-gradient(90deg, ${lg.ramp.stops.join(',')})`; sec.appendChild(bar);
+            const lab = document.createElement('div'); lab.className = 'rl'; lab.innerHTML = `<span>${lg.ramp.low}</span><span>${lg.ramp.high}</span>`; sec.appendChild(lab);
+          }
+          if (lg.note) { const n = document.createElement('small'); n.textContent = lg.note; sec.appendChild(n); }
+        }
+        if (l.id === 'water' && l.status) {
+          const nw = getData().network, n = document.createElement('small'); n.className = 'netsum'; n.textContent = `${nw.healthy} of ${nw.links} backbone links healthy · ${nw.outages.length} outage${nw.outages.length === 1 ? '' : 's'}`; sec.appendChild(n);
+          const ul = document.createElement('ul'); ul.className = 'hot out'; nw.outages.forEach((o, i) => { const li = document.createElement('li'); const b = document.createElement('button'); b.innerHTML = `<b>${i + 1}</b>${o.name}<em>down</em>`; b.onclick = () => flyTo(o.x, o.z); li.appendChild(b); ul.appendChild(li); }); sec.appendChild(ul);
         }
         if (l.id === 'traffic') {
           const ul = document.createElement('ul'); ul.className = 'hot'; getData().hotspots.slice(0, 3).forEach((h, i) => { const li = document.createElement('li'); const b = document.createElement('button'); b.innerHTML = `<b>${i + 1}</b>${h.name}<em>${Math.round(h.load * 100)}%</em>`; b.onclick = () => flyTo(h.x, h.z); li.appendChild(b); ul.appendChild(li); }); sec.appendChild(ul);
@@ -472,7 +517,7 @@
       if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'g') { setPanel(!panelOpen); e.preventDefault(); return; }
-      const l = D.LAYERS.find((x) => x.key === e.key); if (l) { toggle(l.id); e.preventDefault(); }
+      const l = D.LAYERS.find((x) => x.key === k); if (l) { toggle(l.id); e.preventDefault(); }
       else if (k === 'escape' && panelOpen) setPanel(false);
     });
     document.addEventListener('pointerdown', (e) => { if (panelOpen && !panel.contains(e.target) && !btn.contains(e.target) && e.target.id === 'view') setPanel(false); });
@@ -480,14 +525,29 @@
     // ------------------------------------------------------------- per-building stat sheet for the info panel
     function statRows(id) {
       const s = getData().buildings[id]; if (!s) return [];
-      const S = stats(), vmax = Math.max(...S.map((x) => x.value)), rows2 = [];
-      const rampOf = (name, t) => hexCss(rampColor(D.RAMPS[name], t));
-      rows2.push({ label: s.rec.type === 'residential' || s.residents ? 'Residents' : 'Daytime visitors', value: String(s.residents || s.daytime), t: Math.sqrt((s.residents || s.daytime) / 140), color: rampOf('density', Math.sqrt((s.residents || s.daytime) / 140)) });
-      rows2.push({ label: 'Property value', value: s.value + ' / 100', t: s.value / 100, color: rampOf('value', s.value / 100) });
-      rows2.push({ label: 'Happiness', value: s.happiness + ' / 100', t: s.happiness / 100, color: rampOf('happiness', s.happiness / 100) });
-      rows2.push({ label: 'Power · water', value: s.powerKw + ' kW · ' + s.waterM3 + ' m³/d', t: Math.min(1, s.powerKw / 300), color: '#facc15' });
-      rows2.push({ label: 'Street traffic', value: Math.round(s.traffic * 100) + '%', t: s.traffic, color: hexCss(rampColor(D.RAMPS.traffic, s.traffic)) });
-      return rows2;
+      const S = stats(), tmax = Math.max(1, ...S.map((x) => x.tickets || 0));
+      const rampOf = (name, t) => hexCss(rampColor(D.RAMPS[name], clamp(t, 0, 1)));
+      const F = TH.fields, pct = (v) => Math.round(v) + '%';
+      const bw = (m) => (m >= 1000 ? (m / 1000) + ' Gbps' : m + ' Mbps');
+      const ROWS = {
+        // sales & support card
+        customers: () => ({ label: F.residents || 'Customers served', value: String(s.residents || s.daytime), t: Math.sqrt((s.residents || s.daytime) / 140), color: rampOf('density', Math.sqrt((s.residents || s.daytime) / 140)) }),
+        account: () => ({ label: ((TH.layers.value || {}).label) || 'Account value', value: '$' + s.acct + 'k / mo', t: s.value / 100, color: rampOf('value', s.value / 100) }),
+        csat: () => ({ label: 'CSAT', value: pct(s.happiness), t: s.happiness / 100, color: rampOf('happiness', s.happiness / 100) }),
+        tickets: () => ({ label: F.tickets || 'Open tickets', value: String(s.tickets), t: s.tickets / tmax, color: rampOf('tickets', s.tickets / tmax) }),
+        delivery: () => ({ label: 'Delivery status', value: s.delivery === 'late' ? 'Running late · ' + pct(s.late) : s.delivery === 'watch' ? 'Watch · ' + pct(s.late) + ' late' : 'On time', t: s.late / 100, color: s.delivery === 'late' ? D.STATUS.down : s.delivery === 'watch' ? '#facc15' : D.STATUS.ok }),
+        plan: () => ({ label: 'Service plan', value: s.plan + ' · ' + bw(s.bandwidth), t: Math.min(1, s.bandwidth / 2000), color: rampOf('signal', Math.min(1, s.bandwidth / 2000)) }),
+        signal: () => ({ label: F.signal ? F.signal.replace(/ \(.*\)/, '') : 'Signal strength', value: pct(s.signal), t: s.signal / 100, color: rampOf('signal', s.signal / 100) }),
+        churn: () => ({ label: 'Churn risk', value: pct(s.churn), t: s.churn / 100, color: rampOf('churn', s.churn / 100) }),
+        leads: () => ({ label: F.leads || 'Open leads', value: String(s.leads), t: Math.min(1, s.leads / 8), color: rampOf('leads', Math.min(1, s.leads / 8)) }),
+        // classic town card
+        residents: () => ({ label: s.rec.type === 'residential' || s.residents ? (F.residents || 'Residents') : 'Daytime visitors', value: String(s.residents || s.daytime), t: Math.sqrt((s.residents || s.daytime) / 140), color: rampOf('density', Math.sqrt((s.residents || s.daytime) / 140)) }),
+        value: () => ({ label: F.value || 'Property value', value: s.value + ' / 100', t: s.value / 100, color: rampOf('value', s.value / 100) }),
+        happiness: () => ({ label: F.happiness || 'Happiness', value: s.happiness + ' / 100', t: s.happiness / 100, color: rampOf('happiness', s.happiness / 100) }),
+        utilities: () => ({ label: 'Power · water', value: s.powerKw + ' kW · ' + s.waterM3 + ' m³/d', t: Math.min(1, s.powerKw / 300), color: '#facc15' }),
+        traffic: () => ({ label: 'Street traffic', value: Math.round(s.traffic * 100) + '%', t: s.traffic, color: hexCss(rampColor(D.RAMPS.traffic, s.traffic)) }),
+      };
+      return (TH.card && TH.card.length ? TH.card : ['residents', 'value', 'happiness', 'utilities', 'traffic']).filter((k) => ROWS[k]).map((k) => ROWS[k]());
     }
 
     function refresh() { D.reset(); data = null; for (const id in layers) { const l = layers[id]; root.remove(l.group); l.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); delete layers[id]; } labelEls.splice(0).forEach((l) => l.el.remove()); D.LAYERS.forEach((l) => ensure(l.id)); updateDimTargets(); }

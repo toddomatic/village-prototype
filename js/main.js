@@ -153,6 +153,7 @@
     if (document.hidden) return; // background tab: stop the loop entirely (visibilitychange restarts it)
     const dt = Math.min(0.05, (t - last) / 1000); last = t;
     const moving = rig.update(dt);
+    if (quests) quests.watchView(rig.s.x, rig.s.z, rig.s.zoom);
     const eb = env.tick(t, dt), lb = life.tick(t, dt, rig), pb = progress.tick(life.time(), dt, env.U.uAmb.value), anim = overlays.tick(t) || eb || lb || pb;
     course.tick(life.time());
     const will = dirty || moving, drawn = will || anim;
@@ -241,8 +242,9 @@
     const tg = TAGS[cs] || (seen ? ['Explored', 'seen'] : ['New to you', 'new']);
     const sub = document.createElement('div'); sub.className = 'ts'; sub.textContent = c.label; const tag = document.createElement('em'); tag.textContent = tg[0]; tag.className = tg[1]; sub.appendChild(tag);
     const rows = document.createElement('div'); rows.className = 'tr';
-    const people = st.residents ? [st.residents.toLocaleString('en-US'), 'residents'] : [st.workers ? st.workers.toLocaleString('en-US') : '0', 'staff'];
-    [[people[0], people[1]], [Math.round(st.happiness || 0) + '%', 'happiness']].forEach(([v, l]) => { const x = document.createElement('span'); x.innerHTML = '<b></b><small></small>'; x.firstChild.textContent = v; x.lastChild.textContent = l; rows.appendChild(x); });
+    const TH = (cfg.theme || (V.theme && V.theme.current) || {}), sales = (TH.preset || '') === 'sales-support';
+    const people = st.residents ? [st.residents.toLocaleString('en-US'), sales ? 'customers' : 'residents'] : [st.workers ? st.workers.toLocaleString('en-US') : '0', sales ? 'team' : 'staff'];
+    [[people[0], people[1]], [Math.round(st.happiness || 0) + '%', sales ? 'CSAT' : 'happiness']].forEach(([v, l]) => { const x = document.createElement('span'); x.innerHTML = '<b></b><small></small>'; x.firstChild.textContent = v; x.lastChild.textContent = l; rows.appendChild(x); });
     tip.append(top, sub, rows); tip.hidden = false;
   }
   function setHover(id, cx, cy) {

@@ -9,7 +9,7 @@
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const fmtHour = (h) => { h = ((h % 24) + 24) % 24; let H = Math.floor(h), M = Math.floor((h - H) * 60); const ap = H >= 12 ? 'PM' : 'AM'; H = H % 12 || 12; return `${H}:${String(M).padStart(2, '0')} ${ap}`; };
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const money = (v) => (Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v));
+  const money = (v) => (Math.abs(v) >= 1e6 ? '$' + (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1) + 'k' : '$' + Math.round(v));
 
   /** Headline numbers for the stats bar. Pure function of the simulation, the config and progress. */
   V.townStats = function (progress, cfg) {
@@ -22,7 +22,9 @@
     const income = pop * E.taxPerResident + workers * E.taxPerWorker, upkeep = roadLen * E.upkeepPerRoadMetre + E.upkeepPerUtility * 4;
     const net = income - upkeep, now = new Date(), months = now.getMonth() + now.getDate() / 31;
     const balance = E.startingBalance + net * (1 + months) + explored * E.visitBonus;
-    return { population: pop, workers, happiness, income, upkeep, net, balance, explored, total };
+    // v8 sales theme: sales this month against the goal (customers and business seats earn, exploring accounts adds a bonus)
+    const goal = E.monthlyGoal > 0 ? E.monthlyGoal : 500000, sales = pop * E.taxPerResident + workers * E.taxPerWorker + explored * E.visitBonus;
+    return { population: pop, workers, happiness, income, upkeep, net, balance, explored, total, sales, goal, goalPct: Math.round(sales / goal * 100) };
   };
 
   V.createHUD = function (o) {
@@ -318,10 +320,14 @@
     let prev = {};
     function setNum(id, text, key) { const b = $(id).querySelector('b'); if (b.textContent !== text) { b.textContent = text; if (key && prev[key] != null && prev[key] !== text) { $(id).classList.remove('pulse'); void $(id).offsetWidth; $(id).classList.add('pulse'); } } prev[key] = text; }
     // custom stat labels from the admin (Town tab): Population / Happiness / Budget by default
+    const TH = cfg.theme || (V.theme && V.theme.current) || { stats: {}, labels: {} }, goalMode = !!(TH.stats.budget && TH.stats.budget.mode === 'goal');
     (function applyLabels() {
-      const lb = cfg.labels || {}, set = (id, t) => { if ($(id) && t) $(id).textContent = t; };
-      set('lbl-pop', lb.population); set('lbl-happy', lb.happiness); set('lbl-budget', lb.budget);
-      set('pill-lbl-pop', lb.population && lb.population.toLowerCase().slice(0, 10)); set('pill-lbl-happy', lb.happiness && lb.happiness.toLowerCase().slice(0, 10));
+      const lb = cfg.labels || {}, set = (id, t) => { if ($(id) && t) $(id).textContent = t; }, tip = (id, t) => { if ($(id) && t) $(id).title = t; }, st = TH.stats || {};
+      const short = (k) => (st[k] && st[k].short && !(lb[k] && lb[k] !== TH.labels[k]) ? st[k].short : (lb[k] || '').toLowerCase().slice(0, 10));
+      set('lbl-pop', lb.population); set('lbl-happy', lb.happiness); set('lbl-budget', lb.budget); set('pill-lbl-pop', short('population')); set('pill-lbl-happy', short('happiness'));
+      tip('st-pop', st.population && st.population.tip); tip('st-happy', st.happiness && st.happiness.tip); tip('st-budget', st.budget && st.budget.tip);
+      if (lb.modules) set('lbl-course', lb.modules);
+      $('st-budget').classList.toggle('goal', goalMode);
     })();
     function courseText() { const c = course.counts(); return (cfg.copy.courseProgress || '{done} of {total} modules complete').replace('{done}', c.done).replace('{total}', c.total); }
     function refreshCourse() {
@@ -337,8 +343,9 @@
       const s = V.townStats(progress, cfg), es = env.state(), now = new Date(), lv = progress.level();
       setNum('st-pop', s.population.toLocaleString('en-US'), 'pop');
       setNum('st-happy', Math.round(s.happiness) + '%', 'happy'); $('st-happy').querySelector('u').style.width = Math.round(s.happiness) + '%';
-      setNum('st-budget', money(s.balance), 'bud');
-      const em = $('st-budget').querySelector('em'); em.textContent = (s.net >= 0 ? '▲ ' : '▼ ') + money(Math.abs(s.net)) + '/mo'; em.className = s.net >= 0 ? 'up' : 'down';
+      const em = $('st-budget').querySelector('em');
+      if (goalMode) { setNum('st-budget', money(s.sales) + ' of ' + money(s.goal), 'bud'); em.textContent = s.goalPct + '% of goal'; em.className = 'goalpct'; $('st-budget').style.setProperty('--goal', Math.min(100, s.goalPct) + '%'); }
+      else { setNum('st-budget', money(s.balance), 'bud'); em.textContent = (s.net >= 0 ? '▲ ' : '▼ ') + money(Math.abs(s.net)) + '/mo'; em.className = s.net >= 0 ? 'up' : 'down'; }
       $('st-date').textContent = now.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
       $('st-clock').textContent = fmtHour(es.hour) + ' ' + (es.night > 0.55 ? '☾' : es.phase === 'dawn' || es.phase === 'dusk' ? '◐' : '☀') + (es.live ? '' : ' •');
       $('st-level').textContent = lv.title; $('st-explored').textContent = `${s.explored} / ${s.total}`;
