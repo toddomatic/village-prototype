@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sample module · Village</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0b10; color: #f4f4f5; font: 15px/1.55 "Inter", "Segoe UI", system-ui, sans-serif; }
+  main { width: min(520px, calc(100vw - 32px)); padding: 24px; border: 1px solid rgba(217,70,239,.45); border-radius: 16px; background: rgba(14,14,18,.94); box-shadow: 0 0 34px rgba(217,70,239,.18); }
+  h1 { margin: 0 0 8px; font-size: 22px; } p { color: #cfcfd6; }
+  label { display: block; margin: 14px 0 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #a1a1aa; }
+  input[type=range] { width: 100%; accent-color: #d946ef; }
+  .row { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+  button { min-height: 44px; padding: 10px 18px; border-radius: 10px; border: 1px solid rgba(217,70,239,.6); background: rgba(217,70,239,.16); color: #fff; font-weight: 700; cursor: pointer; }
+  button.ghost { border-color: rgba(255,255,255,.18); background: #14141a; color: #d4d4dc; font-weight: 600; }
+  button:focus-visible { outline: 2px solid #f0abfc; outline-offset: 2px; }
+  #done { margin-top: 14px; color: #4ade80; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">A practice conversation</h1>
+  <p>This is a stand-in for a real training module. When a learner finishes, the module tells the town, and the town tells the LMS.</p>
+  <label for="score">Score for this try: <b id="score-out">85</b>%</label>
+  <input id="score" type="range" min="0" max="100" value="85">
+  <div class="row"><button id="finish" type="button">Finish module</button><button id="fail" class="ghost" type="button">Not passed yet</button></div>
+  <p id="done" hidden role="status"></p>
+</main>
+<script>
+/* How a module reports back to the town (see README → "Connecting a module"):
+ *   (window.parent !== window ? window.parent : window.opener).postMessage(
+ *     { type: 'village:module-complete', id: '<building id>', score: 0–100 (optional), passed: true|false (optional) }, '*');
+ * The town only accepts it from the window it opened for that building, and from the origin of the module's link. */
+const qs = new URLSearchParams(location.search), id = qs.get('id') || '';
+const town = window.parent !== window ? window.parent : window.opener;
+const s = document.getElementById('score'), out = document.getElementById('score-out');
+s.oninput = () => { out.textContent = s.value; };
+if (qs.get('title')) document.getElementById('title').textContent = qs.get('title');
+function report(passed) {
+  if (!town) { document.getElementById('done').hidden = false; document.getElementById('done').textContent = 'Open this page from the town to report back.'; return; }
+  town.postMessage({ type: 'village:module-complete', id, score: Number(s.value), passed }, '*');
+  const d = document.getElementById('done'); d.hidden = false; d.textContent = passed ? 'Nicely done. You can head back to the town now.' : 'No worries, have another go whenever you like.';
+}
+document.getElementById('finish').onclick = () => report(true);
+document.getElementById('fail').onclick = () => report(false);
+</script>
+</body>
+</html>
