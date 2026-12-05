@@ -11,6 +11,7 @@ import { createRequire } from 'module';
 import { hasPhp, hasMysql, runApiTests, runSetupTest } from './api-test.mjs';
 import { runAdminTests } from './admin-test.mjs';
 import { runV7Tests } from './v7-test.mjs';
+import { runV8Tests } from './v8-test.mjs';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 const require = createRequire(import.meta.url);
 let pw; for (const p of ['playwright-core', '/tmp/pw/node_modules/playwright-core']) { try { pw = require(p); break; } catch {} }
@@ -66,7 +67,7 @@ await load();
 check('no sleeping bug: app booted', await ev(() => !!window.VillageApp.overlays && !!window.VillageApp.env && !!window.VillageApp.life && !!window.VillageApp.progress));
 // ---------------------------------------------------------------- v6: public page is read-only and data-driven
 const pub6 = await ev(() => ({ v: window.VILLAGE_VERSION, exp: !!document.getElementById('btn-export'), expText: [...document.querySelectorAll('button, a, [role=menuitem]')].some((e) => /export|\.glb/i.test(e.textContent)), src: window.VillageApp.citySource, n: Object.keys(window.VillageApp.recs).length, town: window.Village.townConfig.data.town.name, admin: [...document.querySelectorAll('a')].some((a) => /admin/.test(a.getAttribute('href') || '')) }));
-check('v7: version string is 7', pub6.v === '7', pub6.v);
+check('v8: version string is 8', pub6.v === '8', pub6.v);
 check('v6: public page has no Export .glb (button, menu or link)', !pub6.exp && !pub6.expText, pub6);
 check('v6: public page shows no admin link', !pub6.admin);
 check('v6: file:// uses the embedded city data (all 37 buildings)', pub6.src === 'embedded' && pub6.n === 37 && pub6.town === 'Maplewood', pub6);
@@ -84,7 +85,7 @@ const p = await ev(() => window.VillageApp.screenPos('hotel'));
 await page.mouse.move(p[0], p[1]); await settle(200); await page.mouse.move(p[0] + 2, p[1] + 2); await settle(400);
 check('hover picks the hotel', (await ev(() => window.VillageApp.hoverId())) === 'hotel');
 const tip = await ev(() => { const t = document.getElementById('tip'); return { hidden: t.hidden, text: t.textContent }; });
-check('hover card shows name, category and stats', !tip.hidden && /Grand Meridian Hotel/.test(tip.text) && /Hospitality/.test(tip.text) && /happiness/.test(tip.text), tip.text);
+check('hover card shows name, category and stats', !tip.hidden && /Grand Meridian Hotel/.test(tip.text) && /Hospitality/.test(tip.text) && /customers/.test(tip.text) && /CSAT/.test(tip.text), tip.text);
 await shot('04-hover-card');
 await page.mouse.click(p[0] + 2, p[1] + 2); await settle(300);
 check('click selects the hotel', (await ev(() => window.VillageApp.selectedId())) === 'hotel');
@@ -182,19 +183,19 @@ check('labels still render after orbit', await ev(() => [...document.querySelect
 await ev(() => window.VillageApp.rig.home(true));
 
 // ---------------------------------------------------------------- data overlays
-const ids = ['power', 'water', 'sewer', 'population', 'value', 'happiness', 'traffic', 'zoning'];
+const ids = ['power', 'water', 'population', 'value', 'happiness', 'traffic', 'zoning', 'tickets', 'leads', 'churn'], keys = ['1', '2', '4', '5', '6', '7', '8', '9', '0', 'c'];   // v8: the sales & support theme hides Sewer and adds three layers
 await page.keyboard.press('g'); check('G opens the layers panel', await ev(() => !document.getElementById('layers').hidden));
-check('panel lists all 8 layers', (await page.locator('#layers .lrow').count()) === 8);
-for (let i = 0; i < ids.length; i++) { await page.keyboard.press(String(i + 1)); }
+check('panel lists all 10 layers (v8 sales & support theme)', (await page.locator('#layers .lrow').count()) === 10);
+for (let i = 0; i < ids.length; i++) { await page.keyboard.press(keys[i]); }
 await settle(1500);
-check('all 8 layers can be stacked', await ev(() => window.VillageApp.overlays.active().length === 8), await ev(() => window.VillageApp.overlays.active()));
-check('legend shows one section per active layer', (await page.locator('#legend section').count()) === 8);
+check('all 10 layers can be stacked', await ev(() => window.VillageApp.overlays.active().length === 10), await ev(() => window.VillageApp.overlays.active()));
+check('legend shows one section per active layer', (await page.locator('#legend section').count()) === 10);
 check('base town dims while a layer is on', await ev(() => window.VillageApp.overlays.dim() > 0.3), await ev(() => window.VillageApp.overlays.dim()));
 const wc = await ev(() => { const A = window.VillageApp; A.rig.home(true); for (let i = 0; i < 120; i++) A.rig.update(0.05); A.rig.apply(); A.render(); return A.perf().drawCalls; });
 check('all layers on: draw calls inside budget (<= 200)', wc <= 200, wc);
 await shot('11-all-layers');
-for (let i = 0; i < ids.length; i++) await page.keyboard.press(String(i + 1));
-await settle(800); check('toggling every layer off restores the base town', await ev(() => window.VillageApp.overlays.active().length === 0 && window.VillageApp.overlays.dim() < 0.05));
+for (let i = 0; i < ids.length; i++) await page.keyboard.press(keys[i]);
+await page.waitForFunction(() => window.VillageApp.overlays.dim() < 0.05, null, { timeout: 10000 }).catch(() => {}); await settle(200); check('toggling every layer off restores the base town', await ev(() => window.VillageApp.overlays.active().length === 0 && window.VillageApp.overlays.dim() < 0.05));
 for (const l of ids) { await ev((l) => { const O = window.VillageApp.overlays; O.clear(); O.set(l, true); }, l); await settle(500); await ev(() => window.VillageApp.render()); }
 await ev(() => window.VillageApp.overlays.clear());
 await page.keyboard.press('Escape');
@@ -204,9 +205,9 @@ await ev(() => { window.VillageApp.setLife(false); window.VillageApp.env.setCycl
 let f0 = await ev(() => window.VillageApp.frames()); await settle(1500); let f1 = await ev(() => window.VillageApp.frames());
 check('Life paused, no layers: 0 frames while idle (render-on-demand)', f1 - f0 === 0, f1 - f0);
 await ev(() => window.VillageApp.overlays.set('traffic', true)); await settle(1500); f0 = await ev(() => window.VillageApp.frames()); await settle(1500); f1 = await ev(() => window.VillageApp.frames());
-check('Traffic layer on: animation renders continuously', f1 - f0 > 3, f1 - f0);
+check('Delivery delays layer on: animation renders continuously', f1 - f0 > 3, f1 - f0);
 await ev(() => window.VillageApp.overlays.clear()); await settle(2500); f0 = await ev(() => window.VillageApp.frames()); await settle(1500); f1 = await ev(() => window.VillageApp.frames());
-check('Traffic layer off again: loop goes back to sleep', f1 - f0 === 0, f1 - f0);
+check('Delivery delays layer off again: loop goes back to sleep', f1 - f0 === 0, f1 - f0);
 await ev(() => window.VillageApp.setLife(true)); await settle(2000); f0 = await ev(() => window.VillageApp.frames()); await settle(1500); f1 = await ev(() => window.VillageApp.frames());
 check('Life on: town animates (frames advance)', f1 - f0 > 3, f1 - f0);
 const c0 = await ev(() => 1); await ev(() => window.VillageApp.setLife(false)); await settle(2500); f0 = await ev(() => window.VillageApp.frames()); await settle(1200); f1 = await ev(() => window.VillageApp.frames());
@@ -238,7 +239,7 @@ check('population equals the overlay simulation', await ev(() => { const s = win
 // ---------------------------------------------------------------- progress, quests, mini-map
 await ev(() => { window.VillageApp.progress.reset(); window.VillageApp.rig.home(true); }); await settle(500);
 check('starts with nothing visited', (await ev(() => window.VillageApp.progress.count())) === 0 && /0 \/ \d+/.test(await ev(() => document.getElementById('st-explored').textContent)));
-check('quest banner shows "Find the bank"', await ev(() => !document.getElementById('quest').hidden && /Find the bank/.test(document.getElementById('q-title').textContent)));
+check('quest banner shows "Visit a key account"', await ev(() => !document.getElementById('quest').hidden && /Visit a key account/.test(document.getElementById('q-title').textContent)));
 const bp = await ev(() => window.VillageApp.screenPos('credit-union')); await page.mouse.click(bp[0], bp[1]); await settle(1200);
 check('clicking a building marks it visited', (await ev(() => window.VillageApp.progress.count())) === 1);
 check('explored state is on the info badge, not a covering popup', await ev(() => { const b = document.getElementById('info-badge'); return b && !b.hidden && /Explored/.test(b.textContent); }));
@@ -246,8 +247,8 @@ check('visit is kept in the activity log', await ev(() => (window.VillageApp.hud
 const deskVisit = await ev(laneReportFn);
 check('desktop: visit/quest toast does not overlap the info sheet or chrome', deskVisit.overlaps.length === 0 && !deskVisit.midScreen, deskVisit);
 check('desktop: visible toast stays a compact one-line chip', !deskVisit.showing || deskVisit.oneLine, deskVisit);
-check('"Find the bank" completes when the credit union is visited', await ev(() => !!window.VillageApp.progress.store().quests.bank));
-check('next quest becomes active', await ev(() => /Meet three locals/.test(document.getElementById('q-title').textContent)));
+check('"Visit a key account" completes when the credit union is visited', await ev(() => !!window.VillageApp.progress.store().quests.bank));
+check('next quest becomes active', await ev(() => /Meet three customers/.test(document.getElementById('q-title').textContent)));
 await shot('14-visited');
 await ev(() => { window.VillageApp.select('cityhall'); window.VillageApp.select('pizza'); }); await settle(400);
 check('progress persists to localStorage', await ev(() => JSON.parse(localStorage.getItem('village.progress.v1')).visited['pizza'] > 0));
@@ -310,7 +311,7 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   const msnap = () => mev(() => { const r = window.VillageApp.rig; return { x: r.s.x, z: r.s.z, zoom: r.s.zoom, az: r.s.az, el: r.s.el, mode: r.mode, lock: r.orbitLocked }; });
   await mev(() => { const h = document.getElementById('hint'); if (h) { h.hidden = true; h.classList.remove('show'); } window.VillageApp.setLife(false); window.VillageApp.overlays.clear(); window.VillageApp.rig.home(true); });
   check('mobile: phone breakpoint is active', await mev(() => window.Village.phone() && document.body.classList.contains('phone')));
-  check('mobile: version string is 7', await mev(() => window.VILLAGE_VERSION === '7'));
+  check('mobile: version string is 8', await mev(() => window.VILLAGE_VERSION === '8'));
   const lay = await mev(() => {
     const issues = [];
     for (const sel of ['#topbar', '#stats-pill', '#quest', '#dock', '#mapbox', '#btn-more', '#compass']) {
@@ -500,6 +501,9 @@ check('console errors/warnings', errors.length === 0, errors.length ? errors.sli
 
 // ---------------------------------------------------------------- v7 features
 await runV7Tests(check, browser);
+
+// ---------------------------------------------------------------- v8 features (quest start, traffic sim, Sales & Support theme)
+await runV8Tests(check, browser);
 
 // ---------------------------------------------------------------- v6: PHP API + admin dashboard
 if (!process.argv.includes('--no-admin')) {

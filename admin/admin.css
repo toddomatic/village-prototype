@@ -143,3 +143,10 @@ table.usage th { color: var(--muted); font-weight: 600; font-size: 11px; letter-
 .spark { display: flex; align-items: flex-end; gap: 2px; height: 60px; margin-top: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; }
 .spark i { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: #d946ef; box-shadow: 0 0 8px rgba(217,70,239,.45); }
 :focus-visible { outline: 2px solid #f0abfc; outline-offset: 2px; }
+
+/* v8: wording editor (Town tab) */
+details.wording { margin: 6px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; padding: 0 12px; background: rgba(255,255,255,0.025); }
+details.wording > summary { cursor: pointer; padding: 9px 0; font-weight: 600; list-style: none; }
+details.wording > summary::before { content: '▸'; display: inline-block; margin-right: 8px; color: #d946ef; transition: transform .15s; }
+details.wording[open] > summary::before { transform: rotate(90deg); }
+details.wording[open] { padding-bottom: 10px; }
