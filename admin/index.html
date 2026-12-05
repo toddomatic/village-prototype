@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#070709">
 <title>Village admin</title>
-<link rel="stylesheet" href="admin.css?v=6">
+<link rel="stylesheet" href="admin.css?v=7">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -14,10 +14,10 @@
 } }
 </script>
 <!-- Layout geometry + categories (the same file the public site uses). -->
-<script src="../js/city-default.js?v=6"></script>
+<script src="../js/city-default.js?v=7"></script>
 <script>window.Village.CITY = { buildings: {} }; /* layout only: every lot, nothing hidden */</script>
-<script src="../js/town-config.js?v=6"></script>
-<script src="../js/layout.js?v=6"></script>
+<script src="../js/town-config.js?v=7"></script>
+<script src="../js/layout.js?v=7"></script>
 </head>
 <body>
 <header id="bar">
@@ -52,12 +52,18 @@
       <button data-tab="models" role="tab">Models</button>
       <button data-tab="town" role="tab">Town</button>
       <button data-tab="quests" role="tab">Quests</button>
+      <button data-tab="course" role="tab">Course</button>
+      <button data-tab="presets" role="tab">Presets</button>
+      <button data-tab="usage" role="tab">Usage</button>
       <button data-tab="publish" role="tab">Publish<em id="pub-count" hidden></em></button>
     </nav>
     <div id="tab-building" class="tab"></div>
     <div id="tab-models" class="tab" hidden></div>
     <div id="tab-town" class="tab" hidden></div>
     <div id="tab-quests" class="tab" hidden></div>
+    <div id="tab-course" class="tab" hidden></div>
+    <div id="tab-presets" class="tab" hidden></div>
+    <div id="tab-usage" class="tab" hidden></div>
     <div id="tab-publish" class="tab" hidden></div>
   </section>
 </main>
@@ -71,6 +77,6 @@
 </div>
 
 <div id="toast" hidden></div>
-<script type="module" src="admin.js?v=6"></script>
+<script type="module" src="admin.js?v=7"></script>
 </body>
 </html>

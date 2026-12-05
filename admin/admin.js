@@ -8,7 +8,10 @@
  * Security comes from the sign-in / token, never from this page being hard to find.
  *
  * The preview is the public town itself (../index.html?embed=admin) in an iframe. It receives the unsaved draft by
- * postMessage; names, descriptions and scenarios update instantly, other edits rebuild the preview in a couple of seconds. */
+ * postMessage; names, signs, descriptions and scenarios update instantly, other edits rebuild the preview in a couple of seconds.
+ *
+ * v7: per-building status (Active / Coming soon / Empty lot), "sign matches the business name", the Course tab (SCORM: one
+ * course, each Active building a module, plus the package export), town Presets, and the Usage dashboard. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -59,11 +62,27 @@ window.VillageAdmin = { S, publish: () => publish(), fitCheck: (id, buf) => fitC
 const canEdit = () => !!S.user;
 const lot = (id) => L.LOTS_BY_ID[id];
 const ids = () => L.ALL_IDS.slice();
+const signOf = (name) => String(name || '').trim().toUpperCase().slice(0, 40);
 const bd = (id, c = S.draft) => {
-  const b = (c.buildings[id] = c.buildings[id] || { name: lot(id).name, category: lot(id).type, sign: lot(id).sign, description: '', hidden: false, stats: {}, scenario: {}, model: null });
+  const b = (c.buildings[id] = c.buildings[id] || { name: lot(id).name, category: lot(id).type, status: 'active', signMatchesName: true, sign: signOf(lot(id).name), description: '', stats: {}, scenario: {}, model: null });
   for (const k of ['stats', 'scenario']) if (!b[k] || typeof b[k] !== 'object' || Array.isArray(b[k])) b[k] = {}; // PHP can hand back [] for {}
+  if ('hidden' in b) { if (!b.status) b.status = b.hidden ? 'empty' : 'active'; delete b.hidden; } // v6 -> v7
+  if (!['active', 'soon', 'empty'].includes(b.status)) b.status = 'active';
   return b;
 };
+const STATUS = { active: ['Active', 'Open to visit and train'], soon: ['Coming soon', 'Shown, but locked: no training yet, and it doesn’t count toward the course'], empty: ['Empty lot', 'The building is gone: a tidy empty lot instead, left out of lists, layers and stats'] };
+const COURSE_DEFAULTS = () => { const d = clone(V.townConfig.data.course || {}); delete d.storageKey; d.title = ''; return d; };
+/** One-time clean-up when a city is loaded: v6 files get status, course and usage blocks (the same for baseline and draft). */
+function migrate(city) {
+  city.buildings = city.buildings && typeof city.buildings === 'object' && !Array.isArray(city.buildings) ? city.buildings : {};
+  for (const id of ids()) bd(id, city);
+  city.quests = (city.quests || []).filter((q) => q && q.type !== 'photo');
+  if (!city.course || typeof city.course !== 'object') city.course = COURSE_DEFAULTS();
+  if (!city.course.prereqs || Array.isArray(city.course.prereqs)) city.course.prereqs = {};
+  if (!city.analytics || typeof city.analytics !== 'object' || Array.isArray(city.analytics)) city.analytics = { enabled: false, includeLearnerId: false };
+  if (city.labels && Array.isArray(city.labels)) city.labels = {};
+  return city;
+}
 const catOf = (id) => L.CATEGORIES[bd(id).category] || L.CATEGORIES[lot(id).type];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -118,6 +137,21 @@ const PhpAdapter = (status) => ({
     return { rev: data.rev, live: true, text: 'Saved as revision ' + data.rev + '. The live site already shows it.' };
   },
   async history() { const { data } = await this.call('history.php?limit=30'); return data; },
+  presets: {
+    list: async () => (await phpCall('presets.php')).data.presets,
+    get: async (slug) => (await phpCall('presets.php?slug=' + encodeURIComponent(slug))).data,
+    save: async (name, city, slug) => (await phpCall('presets.php', { method: 'POST', json: { action: 'save', name, city, slug: slug || undefined } })).data.slug,
+    duplicate: async (slug, name) => (await phpCall('presets.php', { method: 'POST', json: { action: 'duplicate', slug, name } })).data.slug,
+    remove: async (slug) => { await phpCall('presets.php', { method: 'POST', json: { action: 'delete', slug } }); },
+  },
+  async usage(from, to) { const { data } = await this.call('events.php?from=' + from + '&to=' + to); return data; },
+  async clearUsage() { await this.call('events.php?admin=clear', { method: 'POST', json: {} }); },
+  async scormZip(version, city, vendor) {
+    const headers = { 'Content-Type': 'application/json' }; if (this.csrf) headers['X-CSRF-Token'] = this.csrf;
+    const r = await fetch('../api/scorm.php', { method: 'POST', headers, credentials: 'same-origin', body: JSON.stringify({ version, city, vendor }), cache: 'no-store' });
+    if (!r.ok) { let d = null; try { d = await r.json(); } catch { /* zip or empty */ } throw new Error((d && d.error) || 'Server said ' + r.status); }
+    return { buffer: await r.arrayBuffer(), vendored: r.headers.get('X-Village-Vendored') === '1', name: (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] };
+  },
   async restore(rev) { const { data } = await this.call('history.php', { method: 'POST', json: { action: 'restore', rev } }); return data; },
 });
 
@@ -176,6 +210,25 @@ const GitHubAdapter = () => {
       err, h('div', { class: 'row' }, go));
     },
     async resume() { if (!cfg.token) return null; try { await api(''); return 'GitHub token'; } catch { return null; } },
+    // presets: data/presets/<slug>.json in the repository (public like the rest of a Pages site)
+    presets: {
+      async list() {
+        let files = []; try { files = await api('/contents/data/presets?ref=' + encodeURIComponent(cfg.branch)); } catch (e) { if (e.status === 404) return []; throw e; }
+        const out = [];
+        for (const f of files.filter((x) => /\.json$/.test(x.name))) { try { const g = await api('/contents/' + f.path + '?ref=' + encodeURIComponent(cfg.branch)); const j = JSON.parse(unb64(g.content)); out.push({ slug: f.name.replace(/\.json$/, ''), name: j.name || f.name, saved_at: j.saved_at || '', user: j.user || '', buildings: Object.keys(j.city?.buildings || {}).length, sha: g.sha }); } catch { /* skip a broken file */ } }
+        return out.sort((a, b) => String(b.saved_at).localeCompare(String(a.saved_at)));
+      },
+      async get(slug) { const g = await api('/contents/data/presets/' + slug + '.json?ref=' + encodeURIComponent(cfg.branch)); const j = JSON.parse(unb64(g.content)); return { slug, name: j.name, city: j.city, sha: g.sha }; },
+      async save(name, city, slug) {
+        const all = await this.list(); let sha;
+        if (slug) { const x = all.find((p) => p.slug === slug); if (!x) throw new Error('That preset is gone.'); sha = x.sha; } else { const base = presetSlug(name); slug = base; let i = 2; while (all.some((p) => p.slug === slug)) slug = base.slice(0, 44) + '-' + i++; }
+        const body = JSON.stringify({ name, saved_at: new Date().toISOString(), user: 'admin (GitHub)', city }, null, 1) + '\n';
+        await api('/contents/data/presets/' + slug + '.json', { method: 'PUT', json: { message: 'Preset: ' + name, content: b64utf8(body), branch: cfg.branch, sha } });
+        return slug;
+      },
+      async duplicate(slug, name) { const p = await this.get(slug); return this.save(name || p.name + ' (copy)', p.city); },
+      async remove(slug) { const g = await api('/contents/data/presets/' + slug + '.json?ref=' + encodeURIComponent(cfg.branch)); await api('/contents/data/presets/' + slug + '.json', { method: 'DELETE', json: { message: 'Delete preset ' + slug, sha: g.sha, branch: cfg.branch } }); },
+    },
     async signout() { delete cfg.token; save(); },
     async publish({ city, message, uploads, removals }, step) {
       step('Reading the latest commit…');
@@ -217,6 +270,8 @@ const GitHubAdapter = () => {
   };
 };
 
+const phpCall = (path, opts) => S.backend.call(path, opts);
+const presetSlug = (name) => (String(name).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'preset').slice(0, 48);
 async function detectBackend() {
   try {
     const r = await fetch('../api/auth.php', { cache: 'no-store', credentials: 'same-origin' });
@@ -227,7 +282,7 @@ async function detectBackend() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // draft + undo
-function commit(mutate, { preview = 'rebuild' } = {}) {
+function commit(mutate, { preview = 'rebuild' } = {}) { // preview: 'rebuild' (reload the preview) or 'none' (already patched live)
   if (!canEdit()) { toast('Sign in to make changes.', true); return; }
   S.undo.push(clone(S.draft)); if (S.undo.length > 80) S.undo.shift();
   mutate(S.draft);
@@ -248,17 +303,30 @@ function dirtyList() {
   for (const k of ['name', 'tagline']) if (fmt(a.town?.[k]) !== fmt(b.town?.[k])) out.push(`Town ${k}: ${fmt(a.town?.[k])} → ${fmt(b.town?.[k])}`);
   for (const sec of ['economy', 'happiness', 'progress', 'overlay']) for (const k of new Set([...Object.keys(a[sec] || {}), ...Object.keys(b[sec] || {})])) if (fmt(a[sec]?.[k]) !== fmt(b[sec]?.[k])) out.push(`${sec[0].toUpperCase() + sec.slice(1)} · ${k}: ${fmt(a[sec]?.[k])} → ${fmt(b[sec]?.[k])}`);
   if (fmt(a.scenarios?.open) !== fmt(b.scenarios?.open)) out.push(`Scenarios open in: ${fmt(a.scenarios?.open)} → ${fmt(b.scenarios?.open)}`);
+  for (const k of ['population', 'happiness', 'budget']) if (fmt(a.labels?.[k]) !== fmt(b.labels?.[k])) out.push(`Stat label ${k}: ${fmt(a.labels?.[k])} → ${fmt(b.labels?.[k])}`);
+  const ca = a.course || {}, cb = b.course || {}, nm = (id) => b.buildings?.[id]?.name || id;
+  if (fmt(ca.title) !== fmt(cb.title)) out.push(`Course title: ${fmt(ca.title)} → ${fmt(cb.title)}`);
+  if (fmt(ca.scormVersion) !== fmt(cb.scormVersion)) out.push(`SCORM version: ${fmt(ca.scormVersion)} → ${fmt(cb.scormVersion)}`);
+  if (JSON.stringify(ca.required ?? null) !== JSON.stringify(cb.required ?? null)) out.push('Course: required modules ' + (cb.required ? '→ ' + cb.required.map(nm).join(', ') : '→ every active building'));
+  if (fmt(ca.rule) !== fmt(cb.rule) || (cb.rule === 'count' && fmt(ca.count) !== fmt(cb.count))) out.push(`Course rule: ${cb.rule === 'count' ? 'any ' + cb.count + ' of the required modules' : 'all required modules'}`);
+  if (fmt(ca.masteryScore) !== fmt(cb.masteryScore)) out.push(`Mastery score: ${fmt(ca.masteryScore)} → ${fmt(cb.masteryScore)}`);
+  if ((ca.freeRoam !== false) !== (cb.freeRoam !== false)) out.push(cb.freeRoam === false ? 'Learning path: modules open in order' : 'Learning path: free roam');
+  if (JSON.stringify(ca.order || []) !== JSON.stringify(cb.order || [])) out.push('Learning path order changed');
+  if (JSON.stringify(ca.prereqs || {}) !== JSON.stringify(cb.prereqs || {})) out.push('Module prerequisites changed');
+  if (!!a.analytics?.enabled !== !!b.analytics?.enabled) out.push(b.analytics?.enabled ? 'Usage counts: on' : 'Usage counts: off');
+  if (!!a.analytics?.includeLearnerId !== !!b.analytics?.includeLearnerId) out.push(b.analytics?.includeLearnerId ? 'Usage: include the LMS learner id (hashed)' : 'Usage: no learner ids');
   const qa = a.quests || [], qb = b.quests || [];
   const qIds = new Set([...qa.map((q) => q.id), ...qb.map((q) => q.id)]);
   for (const id of qIds) { const x = qa.find((q) => q.id === id), y = qb.find((q) => q.id === id); if (!x) out.push(`Quest added: ${y.title}`); else if (!y) out.push(`Quest removed: ${x.title}`); else if (JSON.stringify(x) !== JSON.stringify(y)) out.push(`Quest edited: ${y.title}`); }
   if (qa.map((q) => q.id).join() !== qb.map((q) => q.id).filter((id) => qa.some((q) => q.id === id)).join() && qa.length === qb.length) out.push('Quest order changed');
   for (const id of ids()) {
     const x = a.buildings?.[id] || {}, y = b.buildings?.[id] || {}, nm = y.name || x.name || id;
-    if (fmt(x.name) !== fmt(y.name)) out.push(`Renamed ${fmt(x.name)} → ${fmt(y.name)}`);
+    if (fmt(x.name) !== fmt(y.name)) out.push(`Renamed ${fmt(x.name)} → ${fmt(y.name)}` + (y.signMatchesName !== false && x.signMatchesName !== false && fmt(x.sign) !== fmt(y.sign) ? ' (the sign follows)' : ''));
     if (fmt(x.category) !== fmt(y.category)) out.push(`${nm}: category ${L.CATEGORIES[x.category]?.label || x.category} → ${L.CATEGORIES[y.category]?.label || y.category}`);
-    if (fmt(x.sign) !== fmt(y.sign)) out.push(`${nm}: sign “${fmt(x.sign)}” → “${fmt(y.sign)}”`);
+    if (fmt(x.sign) !== fmt(y.sign) && !(y.signMatchesName !== false && x.signMatchesName !== false && x.name !== y.name)) out.push(`${nm}: sign “${fmt(x.sign)}” → “${fmt(y.sign)}”`);
     if (fmt(x.description) !== fmt(y.description)) out.push(`${nm}: description edited`);
-    if (!!x.hidden !== !!y.hidden) out.push(`${nm}: ${y.hidden ? 'hidden from the public map' : 'shown on the public map again'}`);
+    if ((x.status || 'active') !== (y.status || 'active')) out.push(`${nm}: ${STATUS[x.status || 'active'][0]} → ${STATUS[y.status || 'active'][0]}`);
+    if ((x.signMatchesName !== false) !== (y.signMatchesName !== false)) out.push(`${nm}: sign ${y.signMatchesName === false ? 'uses custom text' : 'matches the business name'}`);
     for (const k of new Set([...Object.keys(x.stats || {}), ...Object.keys(y.stats || {})])) if (fmt(x.stats?.[k]) !== fmt(y.stats?.[k])) out.push(`${nm}: ${k} ${fmt(x.stats?.[k] ?? 'auto')} → ${fmt(y.stats?.[k] ?? 'auto')}`);
     if (JSON.stringify(x.scenario || {}) !== JSON.stringify(y.scenario || {})) out.push(`${nm}: training scenario edited`);
     const mx = x.model && x.model.url, my = y.model && y.model.url;
@@ -312,7 +380,7 @@ addEventListener('message', (e) => {
   else if (m.type === 'village:exported') { const w = exportWaiters[m.reqId]; if (!w) return; delete exportWaiters[m.reqId]; m.error ? w.rej(new Error(m.error)) : w.res(m.buffer); }
 });
 /** Instant edits go straight into the running preview. */
-function patchPreview(id) { const b = bd(id); post({ type: 'village:patch', id, fields: { name: b.name, description: b.description || '', scenario: b.scenario || {} } }); }
+function patchPreview(id) { const b = bd(id); post({ type: 'village:patch', id, fields: { name: b.name, description: b.description || '', scenario: b.scenario || {}, sign: b.sign || '' } }); }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // chrome + list
@@ -334,8 +402,9 @@ function renderList() {
     .sort((x, y) => x.c.label.localeCompare(y.c.label) || x.b.name.localeCompare(y.b.name));
   for (const r of rows) {
     const base = S.baseline.buildings?.[r.id], edited = JSON.stringify(base || {}) !== JSON.stringify(r.b) && !!base;
-    list.append(h('button', { class: 'bitem' + (r.id === S.selected ? ' sel' : '') + (r.b.hidden ? ' hid' : ''), style: '--c:' + r.c.color, 'data-id': r.id, role: 'option', onclick: () => select(r.id) },
-      h('i'), h('span', {}, r.b.name), r.b.model ? h('small', {}, '3D') : null, r.b.hidden ? h('small', {}, 'hidden') : null, edited ? h('small', { class: 'ed' }, 'edited') : null));
+    const st = r.b.status || 'active';
+    list.append(h('button', { class: 'bitem' + (r.id === S.selected ? ' sel' : '') + (st === 'empty' ? ' hid' : '') + (st === 'soon' ? ' soon' : ''), style: '--c:' + r.c.color, 'data-id': r.id, role: 'option', 'aria-selected': String(r.id === S.selected), onclick: () => select(r.id) },
+      h('i'), h('span', {}, r.b.name), r.b.model ? h('small', {}, '3D') : null, st === 'soon' ? h('small', { class: 'st-soon' }, 'soon') : st === 'empty' ? h('small', {}, 'empty lot') : null, edited ? h('small', { class: 'ed' }, 'edited') : null));
   }
 }
 function select(id, { fromPreview } = {}) {
@@ -345,7 +414,7 @@ function select(id, { fromPreview } = {}) {
   const el = document.querySelector('.bitem.sel'); if (el) el.scrollIntoView({ block: 'nearest' });
 }
 function setTab(t) { S.tab = t; document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t)); document.querySelectorAll('.tab').forEach((x) => { x.hidden = x.id !== 'tab-' + t; }); renderTab(); }
-function renderTab() { ({ building: renderBuilding, models: renderModels, town: renderTown, quests: renderQuests, publish: renderPublish })[S.tab](); }
+function renderTab() { ({ building: renderBuilding, models: renderModels, town: renderTown, quests: renderQuests, course: renderCourse, presets: renderPresets, usage: renderUsage, publish: renderPublish })[S.tab](); }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // form helpers
@@ -362,6 +431,7 @@ function text(value, onchange, opts = {}) {
 function num(value, onchange, opts = {}) {
   return text(value ?? '', (v) => onchange(v === '' ? null : Number(v)), { type: 'number', attrs: Object.assign({ step: opts.step || 'any', placeholder: opts.placeholder || '' }, opts.min != null ? { min: opts.min } : {}, opts.max != null ? { max: opts.max } : {}) });
 }
+const withId = (e, id) => { e.id = id; return e; };
 function sel(value, options, onchange) {
   const e = h('select', { disabled: !canEdit(), onchange: () => commit(() => onchange(e.value)) }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
   return e;
@@ -383,11 +453,13 @@ function renderBuilding() {
   const sc = b.scenario || (b.scenario = {});
   fill(box, ...header(id),
     h('h3', {}, 'Name & look'),
-    field('Business name', text(b.name, (v) => { b.name = v; }, { max: 80, instant: () => patchPreview(id), attrs: { id: 'ed-name' } }), 'Shows in the list, labels and the info card right away.'),
+    field('Business name', text(b.name, (v) => { b.name = v; if (b.signMatchesName !== false) { b.sign = signOf(v); if ($('ed-sign')) $('ed-sign').value = b.sign; } }, { max: 80, instant: () => patchPreview(id), attrs: { id: 'ed-name' } }), b.signMatchesName !== false ? 'Shows in the list, labels, the info card and on the sign right away.' : 'Shows in the list, labels and the info card right away.'),
+    field('Status', withId(sel(b.status || 'active', Object.entries(STATUS).map(([k, v]) => [k, v[0]]), (v) => { bd(id).status = v; }), 'ed-status'), STATUS[b.status || 'active'][1] + '.'),
     field('Category', sel(b.category, Object.entries(L.CATEGORIES).map(([k, c]) => [k, c.label]), (v) => { bd(id).category = v; })),
-    field('Sign text', text(b.sign, (v) => { b.sign = v.toUpperCase(); }, { max: 40 }), 'Painted on the building (rebuilds the preview).'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: b.signMatchesName !== false, disabled: !canEdit(), id: 'ed-signmatch', onchange: (e) => { commit(() => { const x = bd(id); x.signMatchesName = e.target.checked; if (e.target.checked) x.sign = signOf(x.name); }, { preview: 'none' }); patchPreview(id); renderBuilding(); } }), h('span', {}, 'Sign matches the business name')),
+    field('Sign text', (() => { const e = text(b.sign, (v) => { b.sign = v.toUpperCase(); }, { max: 40, instant: () => patchPreview(id), attrs: { id: 'ed-sign' } }); e.style.textTransform = 'uppercase'; if (b.signMatchesName !== false) e.disabled = true; return e; })(),
+      (b.signMatchesName !== false ? 'Follows the name (capitals, up to 40 characters). Untick the box above to write your own.' : 'Your own wording, up to 40 characters, painted on the building.') + (b.model ? ' This building uses an uploaded 3D model, so any sign that is part of the model can’t be changed here.' : '')),
     field('Description', text(b.description, (v) => { b.description = v; }, { area: true, max: 600, instant: () => patchPreview(id), attrs: { id: 'ed-desc' } }), 'A line or two for the info card.'),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !b.hidden, disabled: !canEdit(), id: 'ed-visible', onchange: (e) => commit(() => { bd(id).hidden = !e.target.checked; }) }), h('span', {}, 'Visible on the public map')),
     h('h3', {}, 'Town data for this building'),
     h('p', { class: 'note' }, 'Leave a box empty to keep the simulated number.'),
     h('div', { class: 'grid2' }, stat('residents', 'Residents', { min: 0, step: 1 }), stat('workers', 'Staff', { min: 0, step: 1 }), stat('value', 'Property value (0–100)', { min: 0, max: 100 }), stat('happiness', 'Happiness (0–100)', { min: 0, max: 100 })),
@@ -475,7 +547,7 @@ async function useModel(id, buffer, name) {
 function layoutReference() {
   return { units: 'metres', axes: '+X east, +Z south (front of a S-facing lot), Y up; roundabout at the origin',
     modelFrame: 'Each replacement model: centred on its lot, base at y=0, front facing +Z. The town rotates it by rotationY.',
-    buildings: ids().map((id) => { const l = lot(id), b = bd(id); return { id, name: b.name, category: b.category, x: l.x, z: l.z, width: l.w, depth: l.d, height: l.h, facing: l.facing, rotationY: { S: 0, E: Math.PI / 2, N: Math.PI, W: -Math.PI / 2 }[l.facing], hidden: !!b.hidden, model: b.model ? b.model.url : null }; }),
+    buildings: ids().map((id) => { const l = lot(id), b = bd(id); return { id, name: b.name, category: b.category, x: l.x, z: l.z, width: l.w, depth: l.d, height: l.h, facing: l.facing, rotationY: { S: 0, E: Math.PI / 2, N: Math.PI, W: -Math.PI / 2 }[l.facing], status: b.status || 'active', model: b.model ? b.model.url : null }; }),
     roads: L.ROADS.map((r) => ({ id: r.id, name: r.name, kind: r.kind, width: r.width, points: r.points || null, cx: r.cx, cz: r.cz, r: r.r })), bounds: L.BOUNDS };
 }
 
@@ -490,6 +562,9 @@ function renderTown() {
     h('h3', {}, 'Town'),
     field('Town name', text(c.town?.name, (v) => { sec('town').name = v; }, { max: 60, attrs: { id: 'town-name' } }), 'Used in greetings and messages.'),
     field('Tagline', text(c.town?.tagline, (v) => { sec('town').tagline = v; }, { max: 140 })),
+    h('h3', {}, 'Stat labels'),
+    h('p', { class: 'note' }, 'The words on the stats bar. Leave a box empty for the default.'),
+    h('div', { class: 'grid2' }, ...['population', 'happiness', 'budget'].map((k) => field({ population: 'Population', happiness: 'Happiness', budget: 'Budget' }[k], text(c.labels?.[k], (v) => { const l = sec('labels'); if (v.trim()) l[k] = v.trim(); else delete l[k]; }, { max: 24, attrs: { id: 'lbl-' + k, placeholder: { population: 'Population', happiness: 'Happiness', budget: 'Budget' }[k] } })))),
     h('h3', {}, 'Budget'),
     h('div', { class: 'grid2' }, n('economy', 'startingBalance', 'Starting balance ($)', { step: 100 }), n('economy', 'taxPerResident', 'Tax per resident ($/mo)'), n('economy', 'taxPerWorker', 'Tax per worker ($/mo)'), n('economy', 'upkeepPerRoadMetre', 'Road upkeep ($/m/mo)'), n('economy', 'upkeepPerUtility', 'Utility upkeep ($/mo)'), n('economy', 'visitBonus', 'Community bonus per visit ($)')),
     h('h3', {}, 'Population & mood'),
@@ -505,7 +580,7 @@ function renderTown() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Quests tab
-const QTYPES = [['visit', 'Visit a building'], ['visitCount', 'Visit any N buildings'], ['visitCategory', 'Visit N of a category'], ['layer', 'Turn on a data layer'], ['night', 'View after dark'], ['weather', 'Pick a weather'], ['photo', 'Use photo mode'], ['hotspot', 'Click a traffic hot spot']];
+const QTYPES = [['visit', 'Visit a building'], ['visitCount', 'Visit any N buildings'], ['visitCategory', 'Visit N of a category'], ['layer', 'Turn on a data layer'], ['night', 'View after dark'], ['weather', 'Pick a weather'], ['hotspot', 'Click a traffic hot spot']];
 function renderQuests() {
   const box = $('tab-quests'); box.textContent = '';
   const qs = S.draft.quests = S.draft.quests || [];
@@ -531,6 +606,161 @@ function renderQuests() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Course tab: the whole town is one SCORM course; each Active building is a module inside it
+const activeIds = (c = S.draft) => ids().filter((id) => (bd(id, c).status || 'active') === 'active');
+function courseOf() { const C = S.draft.course || (S.draft.course = COURSE_DEFAULTS()); if (!C.prereqs || Array.isArray(C.prereqs)) C.prereqs = {}; return C; }
+function requiredOf(C) { const act = activeIds(); return (Array.isArray(C.required) ? C.required : act).filter((id) => act.includes(id)); }
+function orderOf(C) { const req = requiredOf(C); const o = (C.order || []).filter((id) => req.includes(id)); return o.concat(req.filter((id) => !o.includes(id))); }
+function courseSummary(C) {
+  const req = requiredOf(C), n = C.rule === 'count' ? Math.min(Math.max(1, C.count || 1), req.length) : req.length;
+  if (!req.length) return 'No modules yet: mark at least one building Active and required.';
+  return `Learners finish the course after ${n === req.length ? 'all ' + n : 'any ' + n + ' of the ' + req.length} required module${req.length === 1 ? '' : 's'}` + (C.masteryScore != null ? `, with an average score of at least ${C.masteryScore}%.` : '.') + (C.freeRoam === false ? ' Modules open one after another.' : ' They can explore in any order.');
+}
+function renderCourse() {
+  const box = $('tab-course'); box.textContent = '';
+  const C = courseOf(), act = activeIds(), req = requiredOf(C), all = !Array.isArray(C.required);
+  const soon = ids().filter((id) => bd(id).status === 'soon').length;
+  const chk = (id) => h('label', { class: 'check mod' }, h('input', { type: 'checkbox', checked: req.includes(id), disabled: !canEdit() || all, 'data-id': id, onchange: (e) => commit(() => { const c = courseOf(); const cur = requiredOf(c); c.required = e.target.checked ? cur.concat(id).filter((x, i, a) => a.indexOf(x) === i) : cur.filter((x) => x !== id); c.order = orderOf(c); }) || renderCourse() }), h('span', {}, bd(id).name), h('small', { class: 'note' }, catOf(id).label));
+  fill(box,
+    h('p', { class: 'lead', id: 'course-summary' }, courseSummary(C)),
+    h('h3', {}, 'Course'),
+    field('Course title', text(C.title, (v) => { courseOf().title = v; }, { max: 120, attrs: { id: 'course-title', placeholder: 'Welcome to ' + (S.draft.town?.name || 'Maplewood') } }), 'What the LMS shows. Empty = “Welcome to ' + (S.draft.town?.name || 'Maplewood') + '”.'),
+    h('div', { class: 'grid2' },
+      field('SCORM version', withId(sel(C.scormVersion || '1.2', [['1.2', 'SCORM 1.2 (works almost everywhere)'], ['2004', 'SCORM 2004 4th Edition']], (v) => { courseOf().scormVersion = v; setTimeout(renderCourse); }), 'course-version')),
+      field('Mastery score (%)', withId(num(C.masteryScore, (v) => { const c = courseOf(); c.masteryScore = v == null || isNaN(v) ? null : Math.max(0, Math.min(100, Math.round(v))); }, { min: 0, max: 100, step: 1, placeholder: 'none' }), 'course-mastery'), 'Empty = finishing is enough; no pass mark.')),
+    h('h3', {}, 'Required modules'),
+    h('p', { class: 'note' }, `${act.length} active building${act.length === 1 ? '' : 's'}${soon ? ` · ${soon} coming soon (never counted)` : ''}. Empty lots are left out.`),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'course-all', checked: all, disabled: !canEdit(), onchange: (e) => { commit(() => { const c = courseOf(); if (e.target.checked) delete c.required; else c.required = activeIds().slice(); c.order = orderOf(c); }); renderCourse(); } }), h('span', {}, 'Every active building is required')),
+    h('div', { class: 'mods', id: 'course-mods' }, act.map(chk)),
+    h('div', { class: 'grid2' },
+      field('Completion rule', withId(sel(C.rule || 'all', [['all', 'All required modules'], ['count', 'Any N of them']], (v) => { courseOf().rule = v; setTimeout(renderCourse); }), 'course-rule')),
+      C.rule === 'count' ? field('How many (N)', withId(num(C.count, (v) => { courseOf().count = Math.max(1, Math.round(v || 1)); }, { min: 1, step: 1, max: Math.max(1, req.length) }), 'course-count'), `Out of ${req.length}.`) : h('span')),
+    h('h3', {}, 'Learning path'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'course-free', checked: C.freeRoam !== false, disabled: !canEdit(), onchange: (e) => { commit(() => { const c = courseOf(); c.freeRoam = e.target.checked; c.order = orderOf(c); }); renderCourse(); } }), h('span', {}, 'Free roam: any module, any order')),
+    C.freeRoam === false ? pathEditor(C) : h('p', { class: 'note' }, 'Turn free roam off to set an order. Locked modules then say “Finish … first” and the next one glows.'),
+    h('h3', {}, 'Export for your LMS'),
+    scormBlock(C));
+}
+function pathEditor(C) {
+  const order = orderOf(C), wrap = h('ol', { class: 'path', id: 'course-path' });
+  order.forEach((id, i) => {
+    const pre = C.prereqs?.[id], val = Array.isArray(pre) ? (pre.length ? pre[0] : '_any') : '';
+    const mv = (d) => { commit(() => { const c = courseOf(), o = orderOf(c), j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; c.order = o; }); renderCourse(); };
+    const opts = [['', i ? 'After ' + bd(order[i - 1]).name : 'Open from the start'], ['_any', 'Any time'], ...order.filter((x) => x !== id).map((x) => [x, 'After ' + bd(x).name])];
+    wrap.append(h('li', {}, h('b', {}, bd(id).name),
+      sel(val, opts, (v) => { const c = courseOf(); if (!c.prereqs || Array.isArray(c.prereqs)) c.prereqs = {}; if (v === '') delete c.prereqs[id]; else c.prereqs[id] = v === '_any' ? [] : [v]; c.order = orderOf(c); }),
+      h('button', { class: 'ghost', disabled: !canEdit() || i === 0, title: 'Earlier', 'aria-label': 'Move ' + bd(id).name + ' earlier', onclick: () => mv(-1) }, '↑'),
+      h('button', { class: 'ghost', disabled: !canEdit() || i === order.length - 1, title: 'Later', 'aria-label': 'Move ' + bd(id).name + ' later', onclick: () => mv(1) }, '↓')));
+  });
+  return [h('p', { class: 'note' }, 'Modules open in this order; each one waits for the step above unless you pick something else.'), wrap];
+}
+function scormBlock(C) {
+  const ver = C.scormVersion || '1.2';
+  const vend = h('input', { type: 'checkbox', id: 'scorm-vendor', checked: S.scormVendor !== false, onchange: (e) => { S.scormVendor = e.target.checked; } });
+  const out = h('div', { class: 'status', id: 'scorm-status', hidden: !S.scormStatus }, S.scormStatus ? [h('b', {}, S.scormStatus.title), h('div', {}, S.scormStatus.text)] : null);
+  const php = S.backend?.kind === 'php' && S.backend.status?.features?.scormZip;
+  return [
+    h('p', { class: 'note' }, `One course with one launch page (a single SCO). Every active building is a module inside it, and the course reports to the LMS: progress, completion${C.masteryScore != null ? ', pass/fail' : ''}, the score and where the learner left off. Uses SCORM ${ver}; the package is built from your current draft, unsaved changes included.`),
+    h('label', { class: 'check' }, vend, h('span', {}, 'Bundle three.js inside the package (works offline and in strict LMSs; about 1.3 MB more)')),
+    h('div', { class: 'row' },
+      h('button', { class: 'glow', id: 'scorm-export', onclick: () => exportScorm('browser') }, 'Export SCORM package'),
+      php ? h('button', { class: 'ghost', id: 'scorm-server', disabled: !canEdit(), onclick: () => exportScorm('server') }, 'Build on the server') : null),
+    out,
+    h('p', { class: 'note' }, 'Upload the .zip to your LMS as a SCORM package. Buildings with a link report back when the learner finishes (see the README); placeholder scenarios get a “Mark complete” button.')];
+}
+let fflateP = null;
+async function exportScorm(where) {
+  const C = courseOf(), ver = C.scormVersion || '1.2', btn = $(where === 'server' ? 'scorm-server' : 'scorm-export');
+  const say = (title, text, state) => { S.scormStatus = { title, text }; const o = $('scorm-status'); if (o) { o.hidden = false; o.className = 'status ' + (state || ''); o.textContent = ''; o.append(h('b', {}, title), h('div', {}, text)); } };
+  if (!requiredOf(C).length) { say('Nothing to export yet', 'Mark at least one building Active and required first.', 'bad'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    say('Building the package…', 'Collecting the town files' + (S.scormVendor !== false ? ' and three.js' : '') + '.');
+    const city = clone(S.draft), vendor = S.scormVendor !== false;
+    let buf, name, n = 0, vendored = vendor;
+    if (where === 'server') { const r = await S.backend.scormZip(ver, city, vendor); buf = r.buffer; name = r.name; vendored = r.vendored; }
+    else {
+      const [mod, ff] = await Promise.all([import('./scorm-export.js'), fflateP || (fflateP = import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js'))]);
+      const site = new URL('../', location.href);
+      const get = async (p, kind) => { const r = await fetch(/^https:/.test(p) ? p : new URL(p, site).href, { cache: 'no-cache' }); if (!r.ok) throw new Error('Could not read ' + p + ' (' + r.status + ')'); return kind === 'text' ? r.text() : r.arrayBuffer(); };
+      const extra = {}; for (const [id, p] of Object.entries(S.pending)) if (city.buildings?.[id]?.model) extra['models/' + id + '.glb'] = p.buffer;
+      const siteBase = S.backend?.kind === 'php' && location.protocol === 'https:' ? site.href : '';
+      const r = await mod.buildPackage({ city, version: ver, vendor, siteBase, extraBytes: extra, fetchText: (p) => get(p, 'text'), fetchBytes: (p) => get(p, 'bytes'), zipSync: ff.zipSync });
+      buf = r.zip; n = r.files.length; name = 'village-' + mod.slug(city.town?.name || 'course') + '-scorm' + (ver === '2004' ? '2004' : '12') + '.zip';
+      window.VillageAdmin.lastScorm = { files: r.files, manifest: r.manifest, bytes: buf.byteLength };
+    }
+    download(name || 'village-scorm.zip', buf, 'application/zip');
+    say('SCORM package ready ✓', `${name} · ${kb(buf.byteLength)}${n ? ' · ' + n + ' files' : ''} · SCORM ${ver}${vendored ? ' · three.js bundled' : ' · three.js from the CDN'}. Upload it to your LMS.`, 'ok');
+  } catch (x) { say('Could not build the package', x.message, 'bad'); }
+  if (btn) btn.disabled = false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Presets tab: named copies of the whole town (same backend as publishing)
+async function renderPresets() {
+  const box = $('tab-presets'); box.textContent = '';
+  const nameIn = h('input', { type: 'text', id: 'preset-name', maxLength: 80, placeholder: 'e.g. “Spring onboarding”', disabled: !canEdit() });
+  const imp = h('input', { type: 'file', id: 'preset-file', accept: '.json,application/json', hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const raw = JSON.parse(await f.text()); const city = raw && raw.type === 'village-preset' ? raw.city : raw; if (!city || typeof city.buildings !== 'object') throw new Error('That file has no town in it.'); migrate(city); const nm = (raw.name || f.name.replace(/\.json$/i, '')).slice(0, 80); await S.backend.presets.save(nm, city); toast('Imported as the preset “' + nm + '”.'); renderPresets(); } catch (x) { toast('Could not import: ' + x.message, true); } } });
+  fill(box,
+    h('p', { class: 'note' }, 'A preset is a saved copy of the whole town: buildings, course, quests and settings. Loading one puts it in your draft as unsaved changes, so nothing goes live until you publish.' + (S.backend?.kind === 'github' ? ' On GitHub, presets are files in data/presets/ (public, like the rest of the repository).' : '')),
+    h('h3', {}, 'Save the current draft'),
+    h('div', { class: 'row' }, nameIn, h('button', { class: 'glow', id: 'preset-save', disabled: !canEdit(), onclick: async () => { const nm = nameIn.value.trim(); if (!nm) { nameIn.focus(); return toast('Give the preset a name first.', true); } try { await S.backend.presets.save(nm, clone(S.draft)); toast('Saved “' + nm + '”.'); renderPresets(); } catch (x) { toast(x.message, true); } } }, 'Save as preset')),
+    h('div', { class: 'row' }, h('button', { class: 'ghost', id: 'preset-import', disabled: !canEdit(), onclick: () => imp.click() }, 'Import preset (.json)'), imp),
+    h('h3', {}, 'Saved presets'));
+  if (!canEdit()) { box.append(h('p', { class: 'note' }, 'Sign in to see and use presets.')); return; }
+  const list = h('ul', { class: 'hist', id: 'presets' }, h('li', {}, h('span', { class: 'note' }, 'Loading…'))); box.append(list);
+  let items;
+  try { items = await S.backend.presets.list(); } catch (x) { list.textContent = ''; list.append(h('li', {}, h('span', { class: 'err-text' }, x.message))); return; }
+  if (S.tab !== 'presets') return;
+  list.textContent = '';
+  if (!items.length) { list.append(h('li', {}, h('span', { class: 'note' }, 'No presets yet. Save one above.'))); return; }
+  for (const p of items) {
+    const act = (label, fn, cls) => h('button', { class: 'ghost' + (cls ? ' ' + cls : ''), 'data-act': label.toLowerCase(), onclick: async (e) => { e.currentTarget.disabled = true; try { await fn(); } catch (x) { toast(x.message, true); } renderPresets(); } }, label);
+    list.append(h('li', { 'data-slug': p.slug }, h('div', {}, h('b', {}, p.name), h('small', {}, (p.saved_at ? new Date(p.saved_at).toLocaleString() : '') + (p.user ? ' · ' + p.user : '') + ' · ' + p.buildings + ' buildings')),
+      h('span', { class: 'acts' },
+        act('Load', async () => { if (dirtyList().length && !confirm('Load “' + p.name + '”? It replaces your unsaved changes (Undo brings them back).')) return; const g = await S.backend.presets.get(p.slug); const c = migrate(g.city); for (const [bid, b] of Object.entries(c.buildings)) if (b && b.model && !S.baseline.buildings?.[bid]?.model && !S.pending[bid]) b.model = null; commit((d) => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, c); }); renderList(); toast('Loaded “' + p.name + '” into your draft. Publish to make it live.'); }),
+        act('Duplicate', async () => { await S.backend.presets.duplicate(p.slug, p.name + ' (copy)'); toast('Duplicated.'); }),
+        act('Export', async () => { const g = await S.backend.presets.get(p.slug); download(p.slug + '.preset.json', JSON.stringify({ type: 'village-preset', version: 1, name: g.name || p.name, city: g.city }, null, 1) + '\n', 'application/json'); }),
+        act('Delete', async () => { if (!confirm('Delete the preset “' + p.name + '”? This can’t be undone.')) return; await S.backend.presets.remove(p.slug); toast('Deleted.'); }, 'danger'))));
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Usage tab: anonymous counts from api/events.php (only on your own server)
+const isoDay = (d) => d.toISOString().slice(0, 10);
+async function renderUsage() {
+  const box = $('tab-usage'); box.textContent = '';
+  const A = S.draft.analytics || (S.draft.analytics = { enabled: false, includeLearnerId: false });
+  fill(box,
+    h('p', { class: 'note' }, 'Anonymous counts: which buildings people visit, where they start training, and how far they get. No names, emails or IP addresses are stored; each visit gets a random id so drop-off can be counted.'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'usage-on', checked: !!A.enabled, disabled: !canEdit(), onchange: (e) => { commit(() => { S.draft.analytics.enabled = e.target.checked; }, { preview: 'none' }); renderUsage(); } }), h('span', {}, 'Count visits (opt-in; takes effect when you publish)')),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'usage-learner', checked: !!A.includeLearnerId, disabled: !canEdit() || !A.enabled, onchange: (e) => commit(() => { S.draft.analytics.includeLearnerId = e.target.checked; }, { preview: 'none' }) }), h('span', {}, 'Inside an LMS, include the learner id (stored only as a salted hash)')));
+  if (S.backend?.kind !== 'php') { box.append(h('div', { class: 'status', id: 'usage-pages' }, h('b', {}, 'Usage counts will be available once the town is hosted on your server.'), h('div', {}, 'GitHub Pages has no server to collect them. On DreamHost, api/events.php records them and this tab shows the numbers.'))); return; }
+  if (!canEdit()) { box.append(h('p', { class: 'note' }, 'Sign in to see the numbers.')); return; }
+  const to = S.usageTo || isoDay(new Date()), from = S.usageFrom || isoDay(new Date(Date.now() - 29 * 86400000));
+  const fIn = h('input', { type: 'date', id: 'usage-from', value: from, max: to }), tIn = h('input', { type: 'date', id: 'usage-to', value: to });
+  const go = () => { S.usageFrom = fIn.value || from; S.usageTo = tIn.value || to; renderUsage(); };
+  fIn.onchange = go; tIn.onchange = go;
+  const quick = (n, label) => h('button', { class: 'ghost', onclick: () => { S.usageTo = isoDay(new Date()); S.usageFrom = isoDay(new Date(Date.now() - (n - 1) * 86400000)); renderUsage(); } }, label);
+  const out = h('div', { id: 'usage-out' }, h('p', { class: 'note' }, 'Loading…'));
+  fill(box, h('h3', {}, 'Date range'), h('div', { class: 'row' }, h('label', { class: 'f inline' }, h('span', {}, 'From'), fIn), h('label', { class: 'f inline' }, h('span', {}, 'To'), tIn)), h('div', { class: 'row' }, quick(7, 'Last 7 days'), quick(30, 'Last 30 days'), quick(90, 'Last 90 days')), out);
+  let d;
+  try { d = await S.backend.usage(from, to); } catch (x) { out.textContent = ''; out.append(h('p', { class: 'err-text' }, x.message)); return; }
+  if (S.tab !== 'usage') return;
+  out.textContent = '';
+  if (!d.masterSwitch) out.append(h('p', { class: 'err-text' }, 'config.php has usage counting switched off (analytics => false).'));
+  else if (!d.collecting) out.append(h('p', { class: 'note' }, 'Not collecting right now: turn on “Count visits” above and publish.'));
+  const top = d.funnel[0]?.sessions || 0;
+  out.append(h('h3', {}, 'Funnel · ' + d.sessions + ' visit' + (d.sessions === 1 ? '' : 's')),
+    h('ul', { class: 'funnel', id: 'usage-funnel' }, d.funnel.map((f, i) => { const pct = top ? Math.round(f.sessions / top * 100) : 0, prev = i ? d.funnel[i - 1].sessions : 0, drop = i && prev ? Math.round((1 - f.sessions / prev) * 100) : null; return h('li', {}, h('span', {}, f.label), h('i', { class: 'bar' }, h('u', { style: 'width:' + pct + '%' })), h('b', {}, String(f.sessions)), drop != null && drop > 0 ? h('small', {}, '−' + drop + '%') : h('small', {}, '')); })));
+  const rows = Object.entries(d.buildings || {}).map(([id, x]) => ({ id, name: bd(id).name || id, ...x })).sort((a, b) => b.visit - a.visit || a.name.localeCompare(b.name));
+  out.append(h('h3', {}, 'By building'), rows.length ? h('table', { class: 'usage', id: 'usage-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Building'), h('th', {}, 'Visits'), h('th', {}, 'Started'), h('th', {}, 'Completed'), h('th', {}, 'Avg score'))),
+    h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, String(r.visit)), h('td', {}, String(r.scenario_start)), h('td', {}, String(r.module_complete)), h('td', {}, r.avgScore == null ? '—' : r.avgScore + '%'))))) : h('p', { class: 'note' }, 'Nothing recorded in this range yet.'));
+  if (d.days.length) { const mx = Math.max(1, ...d.days.map((x) => x.visit)); out.append(h('h3', {}, 'Visits per day'), h('div', { class: 'spark', id: 'usage-days', role: 'img', 'aria-label': 'Visits per day' }, d.days.map((x) => h('i', { title: x.day + ': ' + x.visit + ' visits, ' + x.module_complete + ' modules completed', style: 'height:' + Math.max(4, Math.round(x.visit / mx * 100)) + '%' })))); }
+  out.append(h('div', { class: 'row' }, h('button', { class: 'ghost danger', id: 'usage-clear', onclick: async () => { if (!confirm('Delete every usage count? This can’t be undone.')) return; try { await S.backend.clearUsage(); toast('Usage counts cleared.'); renderUsage(); } catch (x) { toast(x.message, true); } } }, 'Clear all usage data')));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Publish tab
 let pubStatus = null;
 function renderPublish() {
@@ -549,7 +779,7 @@ function renderPublish() {
     h('div', { class: 'row' },
       h('button', { class: 'ghost', id: 'exp-json', onclick: () => download('city-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(S.draft, null, 1) + '\n', 'application/json') }, 'Export city.json'),
       h('button', { class: 'ghost', id: 'imp-json', disabled: !canEdit(), onclick: () => $('imp-file').click() }, 'Import city.json'),
-      h('input', { type: 'file', id: 'imp-file', accept: '.json,application/json', hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const c = JSON.parse(await f.text()); if (!c || typeof c.buildings !== 'object') throw new Error('That file has no buildings.'); for (const [bid, b] of Object.entries(c.buildings)) if (b && b.model && !S.baseline.buildings?.[bid]?.model && !S.pending[bid]) b.model = null; commit((d) => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, c); }); renderTab(); toast('Imported. Review the changes, then publish.'); } catch (x) { toast('Could not import: ' + x.message, true); } } })),
+      h('input', { type: 'file', id: 'imp-file', accept: '.json,application/json', hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const raw = JSON.parse(await f.text()); const c = raw && raw.type === 'village-preset' ? raw.city : raw; if (!c || typeof c.buildings !== 'object') throw new Error('That file has no buildings.'); migrate(c); for (const [bid, b] of Object.entries(c.buildings)) if (b && b.model && !S.baseline.buildings?.[bid]?.model && !S.pending[bid]) b.model = null; commit((d) => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, c); }); renderTab(); toast('Imported. Review the changes, then publish.'); } catch (x) { toast('Could not import: ' + x.message, true); } } })),
     h('p', { class: 'note' }, 'Export saves your current draft (unsaved changes included) to this device. Import loads one back as unsaved changes; Undo reverses it.'),
     S.backend?.kind === 'php' && canEdit() ? historyBlock() : null);
 }
@@ -624,8 +854,7 @@ addEventListener('beforeunload', (e) => { if (dirtyList().length) { e.preventDef
 
 async function loadCity() {
   const { city, rev } = await S.backend.load();
-  for (const id of ids()) bd(id, city);
-  city.quests = city.quests || [];
+  migrate(city);
   S.baseline = clone(city); S.draft = clone(city); S.baseRev = rev; S.undo = []; S.pending = {};
   renderChrome(); renderList(); renderTab(); reloadPreview();
 }

@@ -1,12 +1,16 @@
 // Headless end-to-end check: loads index.html from file:// and exercises the camera modes, picking, the data-overlay layers,
-// free isometric orbit, day/night + weather, the living town (and that it truly stops), progress/quests/minimap/photo/sound.
+// free isometric orbit, day/night + weather, the living town (and that it truly stops), progress/quests/minimap/sound.
 // Prints PASS/FAIL per check, writes screenshots to a scratch folder (NOT part of the deliverable) and exits 1 on any failure.
 // v6 adds: the public page has no export, reads the city data, ?admin / long-press entry; the PHP API under php -S (files,
 // SQLite, and MySQL when VILLAGE_TEST_MYSQL is set) and the admin dashboard (PHP + mocked GitHub) via api-test / admin-test.
+// v7 adds (tools/v7-test.mjs): building status (Active / Coming soon / Empty lot), the sign audit, photo / tilt-shift / Fast
+// removed, the SCORM 1.2 + 2004 runtime (mock APIs and scorm-again), learning paths, usage events, the exported SCORM
+// package (manifest, files, offline launch), the first-time tour, the plain list view and reduced motion.
 // Usage: node tools/verify.mjs [--glb] [--no-admin]   (needs playwright-core + a Chrome/Chromium; php-cli for the API part)
 import { createRequire } from 'module';
 import { hasPhp, hasMysql, runApiTests, runSetupTest } from './api-test.mjs';
 import { runAdminTests } from './admin-test.mjs';
+import { runV7Tests } from './v7-test.mjs';
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 const require = createRequire(import.meta.url);
 let pw; for (const p of ['playwright-core', '/tmp/pw/node_modules/playwright-core']) { try { pw = require(p); break; } catch {} }
@@ -16,9 +20,9 @@ const SHOTS = process.env.SHOTS || '/tmp/village-shots'; fs.mkdirSync(SHOTS, { r
 const exe = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));
 const browser = await pw.chromium.launch({ executablePath: exe, headless: true, args: ['--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 } });
-const page = await ctx.newPage(); await page.addInitScript(() => { window.__villageNoAutoPause = true; }); // SwiftShader is slow; don't let the weak-GPU safety net pause Life mid-test
+const page = await ctx.newPage(); await page.addInitScript(() => { window.__villageNoAutoPause = true; window.__villageNoTour = true; }); // SwiftShader is slow; don't let the weak-GPU safety net pause Life mid-test
 const errors = []; page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.type() + ': ' + m.text()); }); page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-let fails = 0; const check = (name, ok, extra) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (extra !== undefined ? '  ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : '')); };
+let fails = 0, passes = 0; const check = (name, ok, extra) => { if (!ok) fails++; else passes++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (extra !== undefined ? '  ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : '')); };
 const ev = (f, a) => page.evaluate(f, a);
 const load = async () => { await page.goto('file://' + path.join(ROOT, 'index.html')); await page.waitForFunction(() => window.VillageApp && window.VillageApp.frames() >= 1, null, { timeout: 90000 }); await page.waitForTimeout(1500); };
 const settle = (ms = 700) => page.waitForTimeout(ms);
@@ -62,7 +66,7 @@ await load();
 check('no sleeping bug: app booted', await ev(() => !!window.VillageApp.overlays && !!window.VillageApp.env && !!window.VillageApp.life && !!window.VillageApp.progress));
 // ---------------------------------------------------------------- v6: public page is read-only and data-driven
 const pub6 = await ev(() => ({ v: window.VILLAGE_VERSION, exp: !!document.getElementById('btn-export'), expText: [...document.querySelectorAll('button, a, [role=menuitem]')].some((e) => /export|\.glb/i.test(e.textContent)), src: window.VillageApp.citySource, n: Object.keys(window.VillageApp.recs).length, town: window.Village.townConfig.data.town.name, admin: [...document.querySelectorAll('a')].some((a) => /admin/.test(a.getAttribute('href') || '')) }));
-check('v6: version string is 6', pub6.v === '6', pub6.v);
+check('v7: version string is 7', pub6.v === '7', pub6.v);
 check('v6: public page has no Export .glb (button, menu or link)', !pub6.exp && !pub6.expText, pub6);
 check('v6: public page shows no admin link', !pub6.admin);
 check('v6: file:// uses the embedded city data (all 37 buildings)', pub6.src === 'embedded' && pub6.n === 37 && pub6.town === 'Maplewood', pub6);
@@ -209,9 +213,6 @@ const c0 = await ev(() => 1); await ev(() => window.VillageApp.setLife(false)); 
 check('pausing Life stops the loop completely', f1 - f0 === 0, f1 - f0);
 await ev(() => { document.activeElement && document.activeElement.blur(); window.VillageApp.setLife(false); }); await page.keyboard.press('Space'); await settle(600); check('Space toggles the living town', await ev(() => window.VillageApp.life.enabled())); await page.keyboard.press('Space'); await settle(300);
 check('Life counts: cars + walkers instanced', await ev(() => { const c = window.VillageApp.life.counts(); return c.cars > 20 && c.walkers > 20; }), await ev(() => window.VillageApp.life.counts()));
-// fast mode: still works, animation throttled
-await ev(() => window.VillageApp.setLife(true)); await page.keyboard.press('p'); await settle(1500); check('Fast mode on', await ev(() => window.VillageApp.perf().fast));
-await ev(() => window.VillageApp.hud.setLifeBtn()); await page.keyboard.press('p'); await ev(() => window.VillageApp.setLife(false)); await settle(600);
 
 // ---------------------------------------------------------------- day / night + weather
 const live = await ev(() => { const A = window.VillageApp, s = A.env.state(), d = new Date(); return { live: s.live, h: s.hour, now: d.getHours() + d.getMinutes() / 60 }; });
@@ -265,12 +266,7 @@ check('mini-map click jumps the camera', Math.hypot(after.x - before.x, after.z 
 await ev(() => window.VillageApp.rig.home(true));
 check('quest waypoint is visible for the active visit quest', await ev(() => window.VillageApp.quests.animated()));
 
-// ---------------------------------------------------------------- photo mode + sound
-await page.keyboard.press('o'); await settle(500);
-check('photo mode hides the UI and turns tilt-shift on', await ev(() => document.body.classList.contains('photo') && getComputedStyle(document.getElementById('topbar')).display === 'none' && document.getElementById('btn-tilt').classList.contains('on')));
-await shot('15-photo'); await page.keyboard.press('Escape'); await settle(500);
-check('Esc leaves photo mode and restores tilt', await ev(() => !document.body.classList.contains('photo') && !document.getElementById('btn-tilt').classList.contains('on')));
-check('photo quest tracked', await ev(() => !!window.VillageApp.progress.store().quests.snapshot));
+// ---------------------------------------------------------------- sound
 check('sound is armed (waits for the first click)', (await ev(() => window.VillageApp.sound.status())) === 'armed' || (await ev(() => window.VillageApp.sound.status())) === 'on');
 await page.mouse.click(700, 300); await settle(500); const s1 = await ev(() => window.VillageApp.sound.status()); check('first click starts the ambience', s1 === 'on' || s1 === 'unavailable', s1);
 await page.keyboard.press('m'); await settle(200); check('M toggles mute', (await ev(() => window.VillageApp.sound.status())) === 'muted' || s1 === 'unavailable'); await page.keyboard.press('m');
@@ -306,7 +302,7 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   const mpage = await mctx.newPage();
   mpage.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push('mobile ' + m.type() + ': ' + m.text()); });
   mpage.on('pageerror', (e) => errors.push('mobile pageerror: ' + e.message));
-  await mpage.addInitScript(() => { try { localStorage.setItem('village.hint4', '1'); localStorage.setItem('village.orbitLock', '0'); } catch (e) {} window.__villageNoAutoPause = true; });
+  await mpage.addInitScript(() => { try { localStorage.setItem('village.hint4', '1'); localStorage.setItem('village.orbitLock', '0'); } catch (e) {} window.__villageNoAutoPause = true; window.__villageNoTour = true; });
   await mpage.goto('file://' + path.join(ROOT, 'index.html'));
   await mpage.waitForFunction(() => window.VillageApp && window.VillageApp.frames() >= 1, null, { timeout: 90000 });
   await mpage.waitForTimeout(1800);
@@ -314,7 +310,7 @@ await page.keyboard.press('m'); await settle(200); check('M toggles mute', (awai
   const msnap = () => mev(() => { const r = window.VillageApp.rig; return { x: r.s.x, z: r.s.z, zoom: r.s.zoom, az: r.s.az, el: r.s.el, mode: r.mode, lock: r.orbitLocked }; });
   await mev(() => { const h = document.getElementById('hint'); if (h) { h.hidden = true; h.classList.remove('show'); } window.VillageApp.setLife(false); window.VillageApp.overlays.clear(); window.VillageApp.rig.home(true); });
   check('mobile: phone breakpoint is active', await mev(() => window.Village.phone() && document.body.classList.contains('phone')));
-  check('mobile: version string is 6', await mev(() => window.VILLAGE_VERSION === '6'));
+  check('mobile: version string is 7', await mev(() => window.VILLAGE_VERSION === '7'));
   const lay = await mev(() => {
     const issues = [];
     for (const sel of ['#topbar', '#stats-pill', '#quest', '#dock', '#mapbox', '#btn-more', '#compass']) {
@@ -502,6 +498,9 @@ check('console errors/warnings', errors.length === 0, errors.length ? errors.sli
   await ep.close();
 }
 
+// ---------------------------------------------------------------- v7 features
+await runV7Tests(check, browser);
+
 // ---------------------------------------------------------------- v6: PHP API + admin dashboard
 if (!process.argv.includes('--no-admin')) {
   if (hasPhp()) {
@@ -510,5 +509,5 @@ if (!process.argv.includes('--no-admin')) {
   } else console.log('(php-cli not found: API tests skipped)');
   await runAdminTests(check, browser);
 }
-console.log(fails ? `\n${fails} check(s) FAILED` : '\nall checks passed');
+console.log(fails ? `\n${fails} check(s) FAILED, ${passes} passed` : `\nall ${passes} checks passed`);
 await browser.close(); process.exit(fails ? 1 : 0);
