@@ -6,18 +6,18 @@
 <meta name="theme-color" content="#070709">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="village-version" content="7">
+<meta name="village-version" content="8">
 <title>Village Blockout — miniature town prototype</title>
-<script>window.VILLAGE_VERSION = "7";
+<script>window.VILLAGE_VERSION = "8";
   // ?admin only redirects to the admin dashboard (which has its own sign-in). Nothing on this page can edit the town.
   // A SCORM export sets <meta name="village-package" content="scorm12|scorm2004">: no admin, no api/ calls inside an LMS.
   window.VILLAGE_PACKAGE = (document.querySelector('meta[name="village-package"]') || {}).content || "";
   if (!window.VILLAGE_PACKAGE && /[?&]admin(=|&|$)/.test(location.search)) location.replace("admin/");</script>
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 <!-- three.js comes from a CDN via an import map. Local scripts are plain <script> files (not ES modules)
      because Chrome blocks module imports from file:// — this keeps "double-click index.html" working. -->
 <!-- the city as last published, embedded so file:// works; replaced at startup by api/city.php or data/city.json when served -->
-<script src="js/city-default.js?v=7"></script>
+<script src="js/city-default.js?v=8"></script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -109,14 +109,14 @@
 <aside id="layers" hidden aria-label="Data layers"></aside>
 <div id="legend" hidden aria-label="Layer legend"></div>
 
-<button id="stats-pill" type="button" title="Town statistics — tap to expand" aria-expanded="false" aria-label="Town statistics"><b id="pill-pop">–</b><span id="pill-lbl-pop">pop</span><b id="pill-happy">–</b><span id="pill-lbl-happy">happy</span><b id="pill-clock">–</b><b id="pill-xp">–</b></button>
+<button id="stats-pill" type="button" title="Town statistics — tap to expand" aria-expanded="false" aria-label="Town statistics"><b id="pill-pop">–</b><span id="pill-lbl-pop">customers</span><b id="pill-happy">–</b><span id="pill-lbl-happy">CSAT</span><b id="pill-clock">–</b><b id="pill-xp">–</b></button>
 <div id="statsbar" aria-label="Town statistics">
-  <div class="stat" id="st-pop" title="Residents, from the same simulated data as the layers"><span id="lbl-pop">Population</span><b>–</b></div>
-  <div class="stat" id="st-happy" title="Average happiness, weighted by residents"><span id="lbl-happy">Happiness</span><b>–</b><i class="bar"><u></u></i></div>
-  <div class="stat" id="st-budget" title="Town purse and monthly balance"><span id="lbl-budget">Budget</span><b>–</b><em></em></div>
+  <div class="stat" id="st-pop" title="Customers served across town, from the same simulated data as the layers"><span id="lbl-pop">Customers</span><b>–</b></div>
+  <div class="stat" id="st-happy" title="Customer satisfaction (CSAT), weighted by customers"><span id="lbl-happy">Customer satisfaction</span><b>–</b><i class="bar"><u></u></i></div>
+  <div class="stat" id="st-budget" title="Sales this month against the monthly goal"><span id="lbl-budget">Monthly sales</span><b>–</b><em></em></div>
   <button class="stat" id="st-time" title="Sky &amp; weather"><span id="st-date">–</span><b id="st-clock">–</b></button>
   <button class="stat" id="st-xp" title="Exploration progress"><span id="st-level">Newcomer</span><b id="st-explored">0 / 0</b><i class="bar"><u></u></i></button>
-  <button class="stat course" id="st-course" title="Course progress" hidden><span>Course</span><b id="st-modules">0 / 0</b><i class="bar"><u></u></i></button>
+  <button class="stat course" id="st-course" title="Course progress" hidden><span id="lbl-course">Course</span><b id="st-modules">0 / 0</b><i class="bar"><u></u></i></button>
 </div>
 
 <div id="quest" hidden>
@@ -166,7 +166,7 @@
     <dt>Two-finger twist</dt><dd>Orbit, only after a clear ~15° twist (isometric). Turn on Orbit lock to disable</dd>
     <dt>Wheel / pinch</dt><dd>Zoom toward the cursor</dd>
     <dt>Q / E</dt><dd>Snap-rotate to the next diagonal (isometric)</dd>
-    <dt>G · 1–8</dt><dd>Data layers panel · toggle a layer</dd>
+    <dt>G · 1–9, 0, C</dt><dd>Data layers panel · toggle a layer (the key is shown on each row)</dd>
     <dt>V</dt><dd>Isometric ⇄ Top-down</dd>
     <dt>Click</dt><dd>Select a building and focus the camera</dd>
     <dt>F</dt><dd>Re-focus the selected building</dd>
@@ -188,7 +188,7 @@
     <dt>Tap a building</dt><dd>Open its card and fly the camera there. Start training opens a practice preview</dd>
     <dt>⋯ menu</dt><dd>Rotate, reset the view, layers, labels, list view and more</dd>
     <dt>☰ list</dt><dd>Search and jump to a business</dd>
-    <dt>Stats pill</dt><dd>Town numbers; tap for recent activity</dd>
+    <dt>Stats pill</dt><dd>Customers, satisfaction and progress; tap for recent activity</dd>
     <dt>Dock</dt><dd>Quests, sky &amp; weather, living town, sound</dd>
     <dt>Swipe down or ×</dt><dd>Close a sheet</dd>
   </dl>
@@ -274,10 +274,10 @@
   }
     // Stop iOS Safari from hijacking pinches as page-zoom; canvas/sheets handle their own gestures.
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
-  const files = ['town-config', 'layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'overlays', 'environment', 'life', 'progress', 'quests', 'scorm', 'course', 'analytics', 'audio', 'camera', 'exporter', 'ui', 'hud', 'tour', 'main'];
+  const files = ['theme', 'town-config', 'layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'overlays', 'environment', 'traffic', 'life', 'progress', 'quests', 'scorm', 'course', 'analytics', 'audio', 'camera', 'exporter', 'ui', 'hud', 'tour', 'main'];
   for (const f of files) {
     await new Promise((resolve, reject) => {
-      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '7'); s.async = false;
+      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '8'); s.async = false;
       s.onload = resolve; s.onerror = () => reject(new Error('Failed to load js/' + f + '.js'));
       document.head.appendChild(s);
     }).catch((err) => { text.textContent = String(err.message); throw err; });

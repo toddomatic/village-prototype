@@ -609,3 +609,9 @@ body.tour-open #hint { display: none !important; }
 /* calm motion: device asks for less motion, or the visitor picked Calm */
 body.calm *, body.calm *::before, body.calm *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 @media (prefers-reduced-motion: reduce) { .skip { transition: none; } }
+
+/* ---- v8: sales & support theme ---- */
+.stat.goal::after { content: ''; grid-column: 1 / -1; display: block; height: 3px; margin-top: 4px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--goal, 0%), rgba(255,255,255,0.09) var(--goal, 0%)); box-shadow: 0 0 8px rgba(217,70,239,0.35); }
+.stat em.goalpct { color: #f0abfc; }
+#legend .netsum { display: block; margin-top: 6px; }
+#legend ul.hot.out b { color: #f87171; } #legend ul.hot.out em { color: #f87171; }      /* status red: the outage list */

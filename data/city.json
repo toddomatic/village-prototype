@@ -1,23 +1,20 @@
 {
- "schema": 2,
+ "schema": 3,
  "rev": "baked",
  "updatedAt": null,
  "town": {
   "name": "Maplewood",
   "tagline": "a small town with a lot going on"
  },
- "labels": {
-  "population": "Population",
-  "happiness": "Happiness",
-  "budget": "Budget"
- },
+ "labels": {},
  "economy": {
-  "startingBalance": 12000,
-  "taxPerResident": 30,
-  "taxPerWorker": 10,
-  "upkeepPerRoadMetre": 4,
-  "upkeepPerUtility": 1100,
-  "visitBonus": 120
+  "startingBalance": 0,
+  "taxPerResident": 1150,
+  "taxPerWorker": 95,
+  "upkeepPerRoadMetre": 0,
+  "upkeepPerUtility": 0,
+  "visitBonus": 1300,
+  "monthlyGoal": 500000
  },
  "happiness": {
   "visitBoost": 0.35
@@ -58,16 +55,16 @@
  "quests": [
   {
    "id": "bank",
-   "title": "Find the bank",
+   "title": "Visit a key account",
    "type": "visit",
    "target": "credit-union",
    "xp": 150,
-   "intro": "Somebody needs to deposit a cheque before closing. Can you find the credit union?",
-   "done": "Cheque deposited. The teller says thanks!"
+   "intro": "A long-standing customer would love a quick check-in. Can you find the credit union?",
+   "done": "Check-in done. They said you made their week!"
   },
   {
    "id": "sights",
-   "title": "Meet three locals",
+   "title": "Meet three customers",
    "type": "visitCount",
    "count": 3,
    "xp": 150,
@@ -76,28 +73,73 @@
   },
   {
    "id": "hall",
-   "title": "Pay a visit to City Hall",
+   "title": "Win over the town office",
    "type": "visit",
    "target": "cityhall",
    "xp": 150,
-   "intro": "The mayor has a question about parking. Head up to City Hall.",
-   "done": "Parking is still complicated, but the mayor appreciated the visit."
+   "intro": "City Hall has questions about its service plan. Head over and see how you can help.",
+   "done": "A friendly chat and a promising next step. Nicely done."
   },
   {
    "id": "traffic",
-   "title": "Chase the traffic",
+   "title": "Chase the delays",
    "type": "layer",
    "layer": "traffic",
    "xp": 100,
-   "intro": "Something is clogging the roundabout. Turn on the Traffic layer (press 7) and have a look.",
-   "done": "Aha, rush hour. The circle never stands a chance."
+   "intro": "A few orders are running late near the roundabout. Turn on Delivery delays (press 7) and have a look.",
+   "done": "Found them. The circle is where deliveries love to dawdle."
+  },
+  {
+   "id": "network",
+   "title": "Check the network",
+   "type": "layer",
+   "layer": "water",
+   "xp": 100,
+   "intro": "Everything runs on the network. Turn on the Network layer (press 2) and see which links are green and which need a hand.",
+   "done": "Green is good. Red gets a phone call."
+  },
+  {
+   "id": "tickets",
+   "title": "Clear the queue",
+   "type": "layer",
+   "layer": "tickets",
+   "xp": 100,
+   "intro": "Support is busy today. Turn on Support tickets (press 9) and spot where the cases are piling up.",
+   "done": "Now you know where a helping hand goes the furthest."
+  },
+  {
+   "id": "leads",
+   "title": "Spot the next big deal",
+   "type": "layer",
+   "layer": "leads",
+   "xp": 100,
+   "intro": "Some neighbours are asking about upgrades. Turn on Sales opportunities (press 0) and follow the glow.",
+   "done": "Plenty of promising conversations waiting out there."
+  },
+  {
+   "id": "churn",
+   "title": "Keep a customer",
+   "type": "layer",
+   "layer": "churn",
+   "xp": 100,
+   "intro": "A few customers might be thinking about leaving. Turn on Churn risk (press C) and see who could use a call.",
+   "done": "A quick, kind check-in goes a long way."
+  },
+  {
+   "id": "mood",
+   "title": "Take the pulse",
+   "type": "layer",
+   "layer": "happiness",
+   "xp": 100,
+   "intro": "How happy are your customers? Turn on Customer satisfaction (press 6) and have a look around.",
+   "done": "Mostly sunny moods. Lovely."
   },
   {
    "id": "night",
    "title": "Night owl",
    "type": "night",
    "xp": 100,
-   "intro": "The town looks different after dark. Open the Sky panel and slide the clock to the evening.",
+   "intro": "Support never really sleeps. Open the Sky panel and slide the clock to the evening.",
    "done": "Look at those windows glow."
   },
   {
@@ -116,17 +158,8 @@
    "category": "medical",
    "count": 3,
    "xp": 200,
-   "intro": "Three medical stops keep this town healthy. Can you find them all?",
-   "done": "Healthy town, happy town."
-  },
-  {
-   "id": "mood",
-   "title": "Take the town’s temperature",
-   "type": "layer",
-   "layer": "happiness",
-   "xp": 100,
-   "intro": "How is everyone feeling? Turn on the Happiness layer (press 6) and have a look around.",
-   "done": "Mostly sunny moods. Lovely."
+   "intro": "Three care accounts keep this town healthy. Can you find them all?",
+   "done": "Healthy accounts, happy customers."
   }
  ],
  "scenarios": {
@@ -169,7 +202,7 @@
     "text": "Placeholder scenario: a resident calls about a service visit window. Practice confirming details and closing the loop."
    },
    "utility": {
-    "text": "Placeholder scenario: a customer reports low water pressure. Practice gathering facts and giving a realistic timeline."
+    "text": "Placeholder scenario: a customer reports a slow, patchy connection. Practice gathering facts and giving a realistic timeline."
    }
   }
  },
@@ -612,5 +645,8 @@
    "scenario": {},
    "model": null
   }
+ },
+ "theme": {
+  "preset": "sales-support"
  }
 }
