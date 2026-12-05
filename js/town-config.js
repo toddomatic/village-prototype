@@ -10,6 +10,7 @@
   const V = (window.Village = window.Village || {});
 
   const config = {
+    theme: V.theme.current,
     town: { name: 'Maplewood', tagline: 'a small town with a lot going on', latitude: 40.7 /* only used for the sun's day length */ },
 
     // ---- stats bar (derived from the overlay simulation, so they always agree with the layers) --------------------
@@ -20,6 +21,7 @@
       upkeepPerRoadMetre: 4,       // $ per month
       upkeepPerUtility: 1100,        // $ per month for each utility plant
       visitBonus: 120,               // $ of "community spirit" the town earns each time a building is explored
+      monthlyGoal: 500000,           // v8 sales theme: the monthly sales goal ($). Sales theme reads taxPerResident / taxPerWorker / visitBonus as sales figures
     },
     happiness: { visitBoost: 0.35 },  // up to +0.35 points of happiness per % of the town explored
 
@@ -36,26 +38,10 @@
 
     // ---- quests -------------------------------------------------------------------------------------------------------
     // type: visit (building id) · visitCategory (count of a category) · visitCount (any n buildings) · layer (layer id turned on) ·
-    //       hotspot (clicked a hot spot in the Traffic legend) · night (viewed after dark) · weather (a weather kind)
+    //       hotspot (clicked a hot spot in the Delivery delays legend) · night (viewed after dark) · weather (a weather kind)
     // Quests only count Active buildings: a "visit" quest whose building is Coming soon or an empty lot is skipped.
-    quests: [
-      { id: 'bank', title: 'Find the bank', type: 'visit', target: 'credit-union', xp: 150,
-        intro: 'Somebody needs to deposit a cheque before closing. Can you find the credit union?', done: 'Cheque deposited. The teller says thanks!' },
-      { id: 'sights', title: 'Meet three locals', type: 'visitCount', count: 3, xp: 150,
-        intro: 'Say hello to any three buildings. Click one to step inside its story.', done: 'You are practically on first-name terms with the whole street.' },
-      { id: 'hall', title: 'Pay a visit to City Hall', type: 'visit', target: 'cityhall', xp: 150,
-        intro: 'The mayor has a question about parking. Head up to City Hall.', done: 'Parking is still complicated, but the mayor appreciated the visit.' },
-      { id: 'traffic', title: 'Chase the traffic', type: 'layer', layer: 'traffic', xp: 100,
-        intro: 'Something is clogging the roundabout. Turn on the Traffic layer (press 7) and have a look.', done: 'Aha, rush hour. The circle never stands a chance.' },
-      { id: 'night', title: 'Night owl', type: 'night', xp: 100,
-        intro: 'The town looks different after dark. Open the Sky panel and slide the clock to the evening.', done: 'Look at those windows glow.' },
-      { id: 'rain', title: 'Rain check', type: 'weather', weather: 'rain', xp: 100,
-        intro: 'Bring in some weather. Open the Sky panel and pick rain.', done: 'Umbrellas out, everybody.' },
-      { id: 'care', title: 'Care and community', type: 'visitCategory', category: 'medical', count: 3, xp: 200,
-        intro: 'Three medical stops keep this town healthy. Can you find them all?', done: 'Healthy town, happy town.' },
-      { id: 'mood', title: 'Take the town’s temperature', type: 'layer', layer: 'happiness', xp: 100,
-        intro: 'How is everyone feeling? Turn on the Happiness layer (press 6) and have a look around.', done: 'Mostly sunny moods. Lovely.' },
-    ],
+    // (the default list is the active theme's: see js/theme.js; the editable city's own list replaces it)
+    quests: V.theme.resolve({}).quests.map((q) => Object.assign({}, q)),
 
     // ---- sky & weather ------------------------------------------------------------------------------------------------
     sky: {
@@ -68,8 +54,8 @@
     // ---- living town ---------------------------------------------------------------------------------------------------
     life: { cars: 46, walkers: 54, nightTrafficShare: 0.18, nightWalkerShare: 0.06 },
 
-    // ---- stats bar labels (rename them to suit the training topic, e.g. "Customers" instead of "Population") ------------------
-    labels: { population: 'Population', happiness: 'Happiness', budget: 'Budget' },
+    // ---- stats bar labels (the sales & support theme says Customers / Customer satisfaction / Monthly sales; the admin can rename them, or load the Classic town wording) ------------------
+    labels: Object.assign({}, V.theme.current.labels),
 
     // ---- the course (SCORM): the whole town is ONE course, every Active building is a module -----------------------------------
     // required: module ids that count toward completion (null = every Active building) · rule: 'all' | 'count' (count of required)
@@ -100,7 +86,7 @@
         services:    { text: 'Placeholder scenario: a walk-in client is unsure what they need. Practice asking open questions and setting expectations.' },
         construction:{ text: 'Placeholder scenario: a neighbour complains about site noise. Practice listening, acknowledging and following up.' },
         residential: { text: 'Placeholder scenario: a resident calls about a service visit window. Practice confirming details and closing the loop.' },
-        utility:     { text: 'Placeholder scenario: a customer reports low water pressure. Practice gathering facts and giving a realistic timeline.' },
+        utility:     { text: 'Placeholder scenario: a customer reports a slow, patchy connection. Practice gathering facts and giving a realistic timeline.' },
       },
       byBuilding: {
         worship:    { text: 'Placeholder scenario: a first-time visitor is not sure where to go before a gathering. Practice a warm welcome and clear directions.' },
@@ -132,6 +118,8 @@
   // Only plain data is taken from it; anything missing keeps the default. Geometry stays in layout.js (keyed by building id).
   function applyCity(city) {
     if (!city || typeof city !== 'object') return;
+    city = V.theme.migrate(city); // older files keep their numbers and custom wording; untouched defaults take the new theme
+    config.theme = V.theme.reload(city);
     const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
     const t = city.town || {};
     if (typeof t.name === 'string' && t.name.trim()) config.town.name = t.name.trim().slice(0, 60);
@@ -142,8 +130,7 @@
     config.progress.xpPerBuilding = num(pr.xpPerBuilding, config.progress.xpPerBuilding);
     if (Array.isArray(pr.levels) && pr.levels.length) config.progress.levels = pr.levels.filter((l) => l && typeof l.title === 'string').map((l) => ({ xp: num(+l.xp, 0), title: l.title })).sort((a, b) => a.xp - b.xp);
     if (Array.isArray(city.quests)) config.quests = city.quests.filter((q) => q && q.id && q.title && QUEST_TYPES.includes(q.type)).map((q) => Object.assign({}, q));
-    const lb = city.labels || {};
-    for (const k of Object.keys(config.labels)) if (typeof lb[k] === 'string' && lb[k].trim()) config.labels[k] = lb[k].trim().slice(0, 24);
+    config.labels = Object.assign({}, config.theme.labels); // theme words, with anything typed in the admin on top
     const co = city.course || {}, idList = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && /^[a-z0-9-]{1,64}$/.test(x)) : null);
     if (typeof co.title === 'string') config.course.title = co.title.slice(0, 120);
     if (co.scormVersion === '2004' || co.scormVersion === '1.2') config.course.scormVersion = co.scormVersion;

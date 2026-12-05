@@ -140,7 +140,7 @@ function client_ip(): string { return (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0
 function clean_city($city): array {
     if (!is_array($city) || !isset($city['buildings']) || !is_array($city['buildings'])) fail('That does not look like a city file (no buildings).');
     $out = $city;
-    $out['schema'] = 2;
+    $out['schema'] = 3;   // v8: theme wording (sales & support / classic), labels.modules, economy.monthlyGoal
     foreach ($city['buildings'] as $id => $b) {
         if (!valid_id((string)$id) || !is_array($b)) fail('Bad building id: ' . substr((string)$id, 0, 40));
         // v7: status replaces the old "hidden" flag (hidden:true becomes an empty lot)
@@ -167,7 +167,50 @@ function clean_city($city): array {
     }
     if (isset($out['labels'])) {
         if (!is_array($out['labels'])) fail('Labels must be an object.');
-        foreach ($out['labels'] as $k => $v) if (!in_array($k, ['population', 'happiness', 'budget'], true) || !is_string($v) || mb_strlen($v) > 24) fail('Stat labels: population, happiness and budget, up to 24 characters each.');
+        foreach ($out['labels'] as $k => $v) if (!in_array($k, ['population', 'happiness', 'budget', 'modules'], true) || !is_string($v) || mb_strlen($v) > 24) fail('Stat labels: top stats 1–3 and the course counter, up to 24 characters each.');
+    }
+    if (isset($out['theme'])) $out['theme'] = clean_theme($out['theme']);
+    if (isset($out['economy'])) { if (!is_array($out['economy'])) fail('Economy must be an object.'); foreach ($out['economy'] as $k => $v) if (!is_numeric($v) || $v < 0 || $v > 1e9) fail("Economy: $k must be a number from 0 to 1,000,000,000."); }
+    return $out;
+}
+/** v8: the theme block: a built-in wording preset id plus sparse text overrides (groups, segments, names, building stat labels, overlays, stat tips). */
+function clean_theme($t): array {
+    if (!is_array($t) || ($t !== [] && array_keys($t) === range(0, count($t) - 1))) fail('Theme wording must be an object.');
+    $presets = ['sales-support', 'classic'];
+    $out = ['preset' => (string)($t['preset'] ?? 'sales-support')];
+    if (!in_array($out['preset'], $presets, true)) fail('Theme: unknown wording preset.');
+    $str = function ($v, int $max, string $what): ?string {
+        if ($v === null) return null;
+        if (!is_string($v) || mb_strlen($v) > $max) fail("Theme: $what must be text up to $max characters.");
+        $v = trim($v); return $v === '' ? null : $v;
+    };
+    $key = function ($k, string $what): string { $k = (string)$k; if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $k)) fail("Theme: bad $what name."); return $k; };
+    foreach (['groups' => 40, 'zones' => 40, 'names' => 40, 'fields' => 48] as $g => $max) {
+        if (!isset($t[$g])) continue;
+        if (!is_array($t[$g])) fail("Theme: $g must be an object.");
+        $out[$g] = [];
+        foreach ($t[$g] as $k => $v) { $s = $str($v, $max, "$g " . $key($k, $g)); if ($s !== null) $out[$g][$k] = $s; }
+    }
+    if (isset($t['layers'])) {
+        if (!is_array($t['layers'])) fail('Theme: layers must be an object.');
+        $out['layers'] = [];
+        foreach ($t['layers'] as $id => $l) {
+            $key($id, 'layer'); if (!is_array($l)) fail('Theme: each overlay must be an object.');
+            $c = [];
+            foreach (['label' => 32, 'desc' => 120, 'low' => 24, 'high' => 24, 'note' => 80, 'unit' => 16] as $k => $max) { $s = $str($l[$k] ?? null, $max, "overlay $id $k"); if ($s !== null) $c[$k] = $s; }
+            if (isset($l['items'])) { if (!is_array($l['items']) || count($l['items']) > 6) fail("Theme: overlay $id legend entries must be a short list."); $c['items'] = array_map(fn($x) => (string)$str($x, 40, "overlay $id legend entry"), array_values($l['items'])); }
+            if (isset($l['hidden'])) { if (!is_bool($l['hidden'])) fail("Theme: overlay $id hidden must be true or false."); $c['hidden'] = $l['hidden']; }
+            if ($c) $out['layers'][$id] = $c;
+        }
+    }
+    if (isset($t['stats'])) {
+        if (!is_array($t['stats'])) fail('Theme: stats must be an object.');
+        $out['stats'] = [];
+        foreach ($t['stats'] as $k => $v) {
+            if (!in_array($k, ['population', 'happiness', 'budget'], true) || !is_array($v)) fail('Theme: stat tips are for the three top stats.');
+            $c = []; foreach (['short' => 12, 'tip' => 120, 'unit' => 8] as $kk => $max) { $s = $str($v[$kk] ?? null, $max, "stat $k $kk"); if ($s !== null) $c[$kk] = $s; }
+            if ($c) $out['stats'][$k] = $c;
+        }
     }
     return $out;
 }
@@ -203,7 +246,8 @@ function clean_course($c, array $ids): array {
 function city_objects(array $c): array {
     $o = fn($v) => (is_array($v) && $v === []) ? new stdClass() : $v;
     if (isset($c['course']) && is_array($c['course']) && array_key_exists('prereqs', $c['course'])) $c['course']['prereqs'] = $o($c['course']['prereqs']);
-    foreach (['town', 'economy', 'happiness', 'progress', 'overlay', 'scenarios', 'buildings', 'labels', 'analytics'] as $k) if (array_key_exists($k, $c)) $c[$k] = $o($c[$k]);
+    foreach (['town', 'economy', 'happiness', 'progress', 'overlay', 'scenarios', 'buildings', 'labels', 'analytics', 'theme'] as $k) if (array_key_exists($k, $c)) $c[$k] = $o($c[$k]);
+    if (isset($c['theme']) && is_array($c['theme'])) { foreach (['groups', 'zones', 'names', 'fields', 'layers', 'stats'] as $k) if (array_key_exists($k, $c['theme'])) $c['theme'][$k] = $o($c['theme'][$k]); }
     if (isset($c['scenarios']) && is_array($c['scenarios']) && array_key_exists('byCategory', $c['scenarios'])) $c['scenarios']['byCategory'] = $o($c['scenarios']['byCategory']);
     if (isset($c['buildings']) && is_array($c['buildings'])) foreach ($c['buildings'] as $id => $b) {
         if (!is_array($b)) continue;

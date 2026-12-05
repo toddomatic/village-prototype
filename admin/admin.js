@@ -74,6 +74,7 @@ const STATUS = { active: ['Active', 'Open to visit and train'], soon: ['Coming s
 const COURSE_DEFAULTS = () => { const d = clone(V.townConfig.data.course || {}); delete d.storageKey; d.title = ''; return d; };
 /** One-time clean-up when a city is loaded: v6 files get status, course and usage blocks (the same for baseline and draft). */
 function migrate(city) {
+  if (V.theme) { const m = V.theme.migrate(city); for (const k of Object.keys(m)) city[k] = m[k]; } // v8: schema 3, theme wording; older files keep custom wording and numbers
   city.buildings = city.buildings && typeof city.buildings === 'object' && !Array.isArray(city.buildings) ? city.buildings : {};
   for (const id of ids()) bd(id, city);
   city.quests = (city.quests || []).filter((q) => q && q.type !== 'photo');
@@ -303,7 +304,11 @@ function dirtyList() {
   for (const k of ['name', 'tagline']) if (fmt(a.town?.[k]) !== fmt(b.town?.[k])) out.push(`Town ${k}: ${fmt(a.town?.[k])} → ${fmt(b.town?.[k])}`);
   for (const sec of ['economy', 'happiness', 'progress', 'overlay']) for (const k of new Set([...Object.keys(a[sec] || {}), ...Object.keys(b[sec] || {})])) if (fmt(a[sec]?.[k]) !== fmt(b[sec]?.[k])) out.push(`${sec[0].toUpperCase() + sec.slice(1)} · ${k}: ${fmt(a[sec]?.[k])} → ${fmt(b[sec]?.[k])}`);
   if (fmt(a.scenarios?.open) !== fmt(b.scenarios?.open)) out.push(`Scenarios open in: ${fmt(a.scenarios?.open)} → ${fmt(b.scenarios?.open)}`);
-  for (const k of ['population', 'happiness', 'budget']) if (fmt(a.labels?.[k]) !== fmt(b.labels?.[k])) out.push(`Stat label ${k}: ${fmt(a.labels?.[k])} → ${fmt(b.labels?.[k])}`);
+  for (const k of ['population', 'happiness', 'budget', 'modules']) if (fmt(a.labels?.[k]) !== fmt(b.labels?.[k])) out.push(`Stat label ${k}: ${fmt(a.labels?.[k])} → ${fmt(b.labels?.[k])}`);
+  if (fmt(a.theme?.preset) !== fmt(b.theme?.preset)) out.push(`Wording preset: ${fmt(a.theme?.preset)} → ${fmt(b.theme?.preset)}`);
+  { const ta = a.theme || {}, tb = b.theme || {};
+    for (const g of ['groups', 'zones', 'names', 'fields', 'stats']) if (JSON.stringify(ta[g] || {}) !== JSON.stringify(tb[g] || {})) out.push(`Wording: ${({ groups: 'layer group names', zones: 'customer segment names', names: 'network and hub names', fields: 'building stat labels', stats: 'stat bar tips' })[g]} changed`);
+    for (const id of new Set([...Object.keys(ta.layers || {}), ...Object.keys(tb.layers || {})])) if (JSON.stringify(ta.layers?.[id] || {}) !== JSON.stringify(tb.layers?.[id] || {})) out.push(`Wording: overlay “${tb.layers?.[id]?.label || ta.layers?.[id]?.label || (V.theme.BASE_TEXT[id] || {}).label || id}” edited`); }
   const ca = a.course || {}, cb = b.course || {}, nm = (id) => b.buildings?.[id]?.name || id;
   if (fmt(ca.title) !== fmt(cb.title)) out.push(`Course title: ${fmt(ca.title)} → ${fmt(cb.title)}`);
   if (fmt(ca.scormVersion) !== fmt(cb.scormVersion)) out.push(`SCORM version: ${fmt(ca.scormVersion)} → ${fmt(cb.scormVersion)}`);
@@ -462,7 +467,7 @@ function renderBuilding() {
     field('Description', text(b.description, (v) => { b.description = v; }, { area: true, max: 600, instant: () => patchPreview(id), attrs: { id: 'ed-desc' } }), 'A line or two for the info card.'),
     h('h3', {}, 'Town data for this building'),
     h('p', { class: 'note' }, 'Leave a box empty to keep the simulated number.'),
-    h('div', { class: 'grid2' }, stat('residents', 'Residents', { min: 0, step: 1 }), stat('workers', 'Staff', { min: 0, step: 1 }), stat('value', 'Property value (0–100)', { min: 0, max: 100 }), stat('happiness', 'Happiness (0–100)', { min: 0, max: 100 })),
+    h('div', { class: 'grid2', id: 'ed-stats' }, ...V.theme.FIELD_KEYS.filter((k) => TH().fields[k]).map((k) => stat(k, TH().fields[k], { min: V.theme.FIELD_RANGE[k][0], max: V.theme.FIELD_RANGE[k][1] ?? undefined, step: 1 }))),
     h('h3', {}, 'Training scenario'),
     field('Title', text(sc.title, (v) => { bd(id).scenario.title = v; }, { max: 120, instant: () => patchPreview(id) })),
     field('Scenario text', text(sc.text, (v) => { bd(id).scenario.text = v; }, { area: true, max: 800, instant: () => patchPreview(id), attrs: { placeholder: (V.townConfig.data.scenarios.byCategory[b.category] || {}).text || '' } }), 'Empty = the category’s placeholder.'),
@@ -553,6 +558,14 @@ function layoutReference() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Town tab
+const TH = () => V.theme.resolve(S.draft);
+const thBase = () => V.theme.resolve({ theme: { preset: (S.draft.theme && S.draft.theme.preset) || V.theme.DEFAULT_ID } });
+/** The draft's sparse theme overrides (created on demand), and one overlay's override object. */
+function thSecOf(d) { if (!d.theme || typeof d.theme !== 'object' || Array.isArray(d.theme)) d.theme = { preset: V.theme.DEFAULT_ID }; return d.theme; }
+function thLayer(id, d = S.draft) { const t = thSecOf(d); t.layers = t.layers || {}; return (t.layers[id] = t.layers[id] || {}); }
+function thText(group, key, label, ph, max) {
+  return field(label, text(S.draft.theme?.[group]?.[key], (v) => { const t = thSecOf(S.draft); t[group] = t[group] || {}; if (v.trim()) t[group][key] = v.trim(); else delete t[group][key]; }, { max, attrs: { id: `th-${group}-${key}`, placeholder: ph || '' } }));
+}
 function renderTown() {
   const box = $('tab-town'); box.textContent = '';
   const c = S.draft;
@@ -562,16 +575,36 @@ function renderTown() {
     h('h3', {}, 'Town'),
     field('Town name', text(c.town?.name, (v) => { sec('town').name = v; }, { max: 60, attrs: { id: 'town-name' } }), 'Used in greetings and messages.'),
     field('Tagline', text(c.town?.tagline, (v) => { sec('town').tagline = v; }, { max: 140 })),
+    h('h3', {}, 'Wording'),
+    h('p', { class: 'note' }, 'The town can talk about sales and support, or keep its original small-town wording. Changing it swaps the stat labels, overlay names, quests and sales numbers for that preset (Undo brings them back). Everything below can then be edited per preset.'),
+    field('Base wording', (() => { const e = h('select', { id: 'th-preset', disabled: !canEdit(), onchange: () => { const id = e.value; if (id === TH().preset) return; if (!confirm('Switch to “' + V.theme.PRESETS[id].name + '”? It replaces your wording, quests and sales numbers with that preset (Undo brings them back).')) { e.value = TH().preset; return; } commit((d) => { Object.assign(d, V.theme.apply(d, id)); }); renderTown(); } }, Object.values(V.theme.PRESETS).map((p) => h('option', { value: p.id, selected: p.id === TH().preset }, p.name + (p.id === V.theme.DEFAULT_ID ? ' (default)' : '')))); return e; })(), V.theme.PRESETS[TH().preset].blurb),
     h('h3', {}, 'Stat labels'),
-    h('p', { class: 'note' }, 'The words on the stats bar. Leave a box empty for the default.'),
-    h('div', { class: 'grid2' }, ...['population', 'happiness', 'budget'].map((k) => field({ population: 'Population', happiness: 'Happiness', budget: 'Budget' }[k], text(c.labels?.[k], (v) => { const l = sec('labels'); if (v.trim()) l[k] = v.trim(); else delete l[k]; }, { max: 24, attrs: { id: 'lbl-' + k, placeholder: { population: 'Population', happiness: 'Happiness', budget: 'Budget' }[k] } })))),
-    h('h3', {}, 'Budget'),
-    h('div', { class: 'grid2' }, n('economy', 'startingBalance', 'Starting balance ($)', { step: 100 }), n('economy', 'taxPerResident', 'Tax per resident ($/mo)'), n('economy', 'taxPerWorker', 'Tax per worker ($/mo)'), n('economy', 'upkeepPerRoadMetre', 'Road upkeep ($/m/mo)'), n('economy', 'upkeepPerUtility', 'Utility upkeep ($/mo)'), n('economy', 'visitBonus', 'Community bonus per visit ($)')),
-    h('h3', {}, 'Population & mood'),
+    h('p', { class: 'note' }, 'The words on the stats bar. Leave a box empty for this preset’s default.'),
+    h('div', { class: 'grid2' }, ...['population', 'happiness', 'budget', 'modules'].map((k) => field({ population: 'Top stat 1', happiness: 'Top stat 2', budget: 'Top stat 3', modules: 'Course counter' }[k], text(c.labels?.[k], (v) => { const l = sec('labels'); if (v.trim()) l[k] = v.trim(); else delete l[k]; }, { max: 24, attrs: { id: 'lbl-' + k, placeholder: thBase().labels[k] } })))),
+    h('h3', {}, TH().stats.budget?.mode === 'goal' ? 'Sales' : 'Budget'),
+    h('div', { class: 'grid2', id: 'ed-economy' }, ...['startingBalance', 'taxPerResident', 'taxPerWorker', 'upkeepPerRoadMetre', 'upkeepPerUtility', 'visitBonus', 'monthlyGoal'].filter((k) => TH().economyLabels[k]).map((k) => n('economy', k, TH().economyLabels[k], { step: k === 'monthlyGoal' ? 1000 : k === 'startingBalance' ? 100 : 1 }))),
+    h('h3', {}, 'Customers & mood'),
     h('p', { class: 'note' }, 'Scales apply to the whole simulated town; per-building numbers on the Building tab win.'),
-    h('div', { class: 'grid2' }, n('overlay', 'residentsScale', 'Residents ×', { step: 0.05, min: 0 }), n('overlay', 'workersScale', 'Workers ×', { step: 0.05, min: 0 }), n('overlay', 'happinessBias', 'Happiness ± points', { step: 1 }), n('overlay', 'valueBias', 'Property value ± points', { step: 1 }), n('happiness', 'visitBoost', 'Happiness boost from exploring', { step: 0.05, min: 0 })),
+    h('div', { class: 'grid2' }, n('overlay', 'residentsScale', (TH().fields.residents || 'Residents') + ' ×', { step: 0.05, min: 0 }), n('overlay', 'workersScale', (TH().fields.workers || 'Workers') + ' ×', { step: 0.05, min: 0 }), n('overlay', 'happinessBias', (TH().fields.happiness || 'Happiness').replace(/ \(.*\)/, '') + ' ± points', { step: 1 }), n('overlay', 'valueBias', (TH().fields.value || 'Property value').replace(/ \(.*\)/, '') + ' ± points', { step: 1 }), n('happiness', 'visitBoost', 'Satisfaction boost from exploring', { step: 0.05, min: 0 })),
     h('h3', {}, 'Data layers'),
-    h('div', { class: 'grid2' }, n('overlay', 'trafficScale', 'Traffic ×', { step: 0.05, min: 0, max: 3 }), n('overlay', 'seed', 'Simulation seed', { step: 1 })),
+    h('div', { class: 'grid2' }, n('overlay', 'trafficScale', ((TH().layers.traffic || {}).label || 'Traffic') + ' ×', { step: 0.05, min: 0, max: 3 }), n('overlay', 'seed', 'Simulation seed', { step: 1 })),
+    h('h3', {}, 'Overlay names, legends and units'),
+    h('p', { class: 'note' }, 'Each overlay’s name, description, legend ends, note and unit. Empty boxes keep the preset’s words. Tick Hide to take an overlay out of the panel.'),
+    ...V.theme.LAYER_IDS.map((lid) => {
+      const eff = TH().layers[lid] || {}, def = thBase().layers[lid] || {}, bt = V.theme.BASE_TEXT[lid] || {}, ph = (k) => def[k] || bt[k] || '';
+      const lf = (k, label, max) => field(label, text(c.theme?.layers?.[lid]?.[k], (v) => { const L2 = thLayer(lid); if (v.trim()) L2[k] = v.trim(); else delete L2[k]; }, { max, attrs: { id: `th-${lid}-${k}`, placeholder: ph(k) } }));
+      const items = bt.items ? field('Legend entries (comma separated)', text((c.theme?.layers?.[lid]?.items || []).join(', '), (v) => { const L2 = thLayer(lid); const arr = v.split(',').map((x) => x.trim()).filter(Boolean); if (arr.length) L2.items = arr.slice(0, 6); else delete L2.items; }, { max: 160, attrs: { id: `th-${lid}-items`, placeholder: (def.items || bt.items).join(', ') } })) : null;
+      return h('details', { class: 'wording', id: 'th-d-' + lid }, h('summary', {}, (eff.label || bt.label) + (eff.hidden ? ' (hidden)' : '')),
+        h('div', { class: 'grid2' }, lf('label', 'Name', 32), lf('unit', 'Unit', 16), lf('low', 'Legend: low end', 24), lf('high', 'Legend: high end', 24)),
+        lf('desc', 'Description', 120), lf('note', 'Legend note', 80), items,
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', id: `th-${lid}-hidden`, checked: !!eff.hidden, disabled: !canEdit(), onchange: (e) => { commit((d) => { thLayer(lid, d).hidden = e.target.checked; }); renderTown(); } }), h('span', {}, 'Hide this overlay')));
+    }),
+    h('h3', {}, 'Layer groups & segments'),
+    h('div', { class: 'grid2' }, ...['utilities', 'people', 'movement', 'sales'].map((k) => thText('groups', k, 'Group · ' + (thBase().groups[k] || k), thBase().groups[k], 40)),
+      ...['residential', 'commercial', 'civic', 'industrial'].map((k) => thText('zones', k, 'Segment · ' + (thBase().zones[k] || k), thBase().zones[k] || '', 40))),
+    h('h3', {}, 'Building stat labels'),
+    h('p', { class: 'note' }, 'The names of the per-building numbers on the Building tab and the info card.'),
+    h('div', { class: 'grid2' }, ...V.theme.FIELD_KEYS.filter((k) => thBase().fields[k] || c.theme?.fields?.[k]).map((k) => thText('fields', k, k, thBase().fields[k] || '', 48))),
     h('h3', {}, 'Progress'),
     h('div', { class: 'grid2' }, n('progress', 'xpPerBuilding', 'XP per building explored', { step: 10, min: 0 })),
     h('h3', {}, 'Training scenarios'),
@@ -580,7 +613,7 @@ function renderTown() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Quests tab
-const QTYPES = [['visit', 'Visit a building'], ['visitCount', 'Visit any N buildings'], ['visitCategory', 'Visit N of a category'], ['layer', 'Turn on a data layer'], ['night', 'View after dark'], ['weather', 'Pick a weather'], ['hotspot', 'Click a traffic hot spot']];
+const QTYPES = [['visit', 'Visit a building'], ['visitCount', 'Visit any N buildings'], ['visitCategory', 'Visit N of a category'], ['layer', 'Turn on a data layer'], ['night', 'View after dark'], ['weather', 'Pick a weather'], ['hotspot', 'Click a hot spot in the delivery / traffic legend']];
 function renderQuests() {
   const box = $('tab-quests'); box.textContent = '';
   const qs = S.draft.quests = S.draft.quests || [];
@@ -591,7 +624,7 @@ function renderQuests() {
     if (q.type === 'visit') extra.push(field('Building', sel(q.target || '', [['', '— pick —'], ...ids().map((id) => [id, bd(id).name])], (v) => { S.draft.quests[i].target = v; })));
     if (q.type === 'visitCount' || q.type === 'visitCategory') extra.push(field('How many', num(q.count, (v) => { q.count = v; }, { min: 1, step: 1 })));
     if (q.type === 'visitCategory') extra.push(field('Category', sel(q.category || '', [['', '— pick —'], ...Object.entries(L.CATEGORIES).map(([k, c]) => [k, c.label])], (v) => { S.draft.quests[i].category = v; })));
-    if (q.type === 'layer') extra.push(field('Layer', sel(q.layer || '', [['', '— pick —'], ['power', 'Power grid'], ['water', 'Water mains'], ['sewer', 'Sewer'], ['population', 'Population'], ['value', 'Property value'], ['happiness', 'Happiness'], ['traffic', 'Traffic'], ['zoning', 'Land use']], (v) => { S.draft.quests[i].layer = v; })));
+    if (q.type === 'layer') extra.push(field('Layer', sel(q.layer || '', [['', '— pick —'], ...V.theme.LAYER_IDS.map((lid) => [lid, (TH().layers[lid] || {}).label || V.theme.BASE_TEXT[lid].label])], (v) => { S.draft.quests[i].layer = v; })));
     if (q.type === 'weather') extra.push(field('Weather', sel(q.weather || 'rain', [['rain', 'Rain'], ['snow', 'Snow'], ['fog', 'Fog'], ['clear', 'Clear']], (v) => { S.draft.quests[i].weather = v; })));
     const mv = (d) => commit((c) => { const a = c.quests, j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; }), rm = () => commit((c) => { c.quests.splice(i, 1); });
     box.append(h('div', { class: 'qcard' },
@@ -706,6 +739,10 @@ async function renderPresets() {
     h('h3', {}, 'Save the current draft'),
     h('div', { class: 'row' }, nameIn, h('button', { class: 'glow', id: 'preset-save', disabled: !canEdit(), onclick: async () => { const nm = nameIn.value.trim(); if (!nm) { nameIn.focus(); return toast('Give the preset a name first.', true); } try { await S.backend.presets.save(nm, clone(S.draft)); toast('Saved “' + nm + '”.'); renderPresets(); } catch (x) { toast(x.message, true); } } }, 'Save as preset')),
     h('div', { class: 'row' }, h('button', { class: 'ghost', id: 'preset-import', disabled: !canEdit(), onclick: () => imp.click() }, 'Import preset (.json)'), imp),
+    h('h3', {}, 'Built-in wording presets'),
+    h('p', { class: 'note' }, 'Ready-made wording for the whole town: stat labels, overlay names, quests and sales numbers. Your buildings, course and models stay as they are. Loading one only changes your draft.'),
+    h('ul', { class: 'hist', id: 'presets-builtin' }, ...Object.values(V.theme.PRESETS).map((p) => h('li', { 'data-builtin': p.id }, h('div', {}, h('b', {}, p.name), h('small', {}, 'Built-in · ' + p.blurb)),
+      h('span', { class: 'acts' }, h('button', { class: 'ghost', 'data-act': 'load wording', disabled: !canEdit(), onclick: () => { if (dirtyList().length && !confirm('Load the “' + p.name + '” wording? It replaces your unsaved wording, quests and sales numbers (Undo brings them back).')) return; commit((d) => { Object.assign(d, V.theme.apply(d, p.id)); }); toast('Loaded the “' + p.name + '” wording into your draft. Publish to make it live.'); if (S.tab === 'presets') renderPresets(); } }, 'Load wording'))))),
     h('h3', {}, 'Saved presets'));
   if (!canEdit()) { box.append(h('p', { class: 'note' }, 'Sign in to see and use presets.')); return; }
   const list = h('ul', { class: 'hist', id: 'presets' }, h('li', {}, h('span', { class: 'note' }, 'Loading…'))); box.append(list);
