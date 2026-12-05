@@ -93,3 +93,9 @@ Created automatically on first use (`CREATE TABLE IF NOT EXISTS`):
   and move the `storage/` contents there.
 - **Backups:** download `data/`, `models/` and `storage/` (and export the MySQL database in the panel if you use it).
 - **Upgrading from v6:** upload the new files over the old ones (keep `config.php`, `data/`, `models/`, `storage/`). Buildings that were hidden become empty lots; the new tables are created on first use.
+
+## Upgrading to v8
+- No database change. `api/_lib.php` now accepts schema 3 (a `theme` object of sparse wording overrides, a `modules` label
+  and a numeric `economy.monthlyGoal`). Older saved cities still load and are migrated in the browser; the next Publish saves schema 3.
+- Upload the new files over the old ones (keep `config.php` and `storage/`). A saved city from v7 will show the Sales & Support
+  wording by default; to keep the old town words, open Admin → Presets → Built-in wording presets → Classic town → Load wording, then Publish.
