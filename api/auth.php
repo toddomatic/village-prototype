@@ -13,7 +13,8 @@ if (method() === 'GET') {
     send_json(['ok' => true, 'api' => 'village', 'version' => VILLAGE_API_VERSION, 'backend' => store()->name(),
         'https' => is_https(), 'httpsRequired' => (bool)$c['require_https'], 'configured' => $c['configured'],
         'setupNeeded' => store()->userCount() === 0, 'user' => $u, 'csrf' => $u ? csrf_token() : null,
-        'limits' => ['maxModelMb' => $c['max_model_mb'], 'maxCityKb' => $c['max_city_kb']]]);
+        'limits' => ['maxModelMb' => $c['max_model_mb'], 'maxCityKb' => $c['max_city_kb']],
+        'features' => ['presets' => true, 'usage' => !empty($c['analytics']), 'scormZip' => class_exists('ZipArchive')]]);
 }
 if (method() !== 'POST') fail('Method not allowed.', 405);
 $in = body_json(8192);
