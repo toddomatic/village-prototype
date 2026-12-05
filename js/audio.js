@@ -85,7 +85,6 @@
       visit() { notes([659.3, 987.8], 0.09, 0.07); },
       quest() { notes([523.3, 659.3, 784, 1046.5], 0.11, 0.07); },
       click() { notes([880], 0, 0.03); },
-      shutter() { if (!ctx || pref === 'off' || !started) return; const t = ctx.currentTime, s = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 0.12, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / 900); s.buffer = b; const a = ctx.createGain(); a.gain.value = 0.2; s.connect(a); a.connect(master); s.start(t); },
     };
   };
 })();

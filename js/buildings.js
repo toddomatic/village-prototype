@@ -43,12 +43,27 @@
     const m = mesh(geo, [wm, wm, rm, rm, wm, wm], x, y + h / 2, z);
     g.add(m); return m;
   }
+  /** Fit a sign plate (1024×192, so height = width × 0.1875) between two heights: shrink it if the band is short. */
+  function signBand(bottom, top, width) {
+    const sh = Math.min(width * 0.1875, Math.max(0.6, top - bottom));
+    return { w: sh / 0.1875, y: bottom + sh / 2 };
+  }
   function signPlate(g, rec, width, x, y, z, text) {
     const bg = rec.accent, fg = V.luma(bg) > 0.45 ? '#15151b' : '#ffffff';
     const tex = V.signTex(text || rec.sign || rec.name, bg, fg);
     const mat = V.texMat(tex, bg); mat.transparent = true; mat.alphaTest = 0.04;
     const m = new T.Mesh(new T.PlaneGeometry(width, width * 192 / 1024), mat);
     m.position.set(x, y, z); m.userData.isSign = true; g.add(m); return m;
+  }
+  /** A sign wrapped around a round surface (water tank): an open cylinder strip of the given arc length, centred on +Z,
+   *  sitting `gap` metres proud of a tank of radius r, so it can never cut through the curved wall the way a flat plate does. */
+  function signCurved(g, rec, arcLen, r, y, gap, text) {
+    const bg = rec.accent, fg = V.luma(bg) > 0.45 ? '#15151b' : '#ffffff';
+    const tex = V.signTex(text || rec.sign || rec.name, bg, fg);
+    const mat = V.texMat(tex, bg); mat.transparent = true; mat.alphaTest = 0.04;
+    const R = r + (gap || 0.08), th = arcLen / R, hgt = arcLen * 192 / 1024;
+    const m = new T.Mesh(new T.CylinderGeometry(R, R, hgt, 24, 1, true, -th / 2, th), mat);
+    m.position.set(0, y, 0); m.userData.isSign = true; m.userData.curvedSign = { r: R, arc: th }; g.add(m); return m;
   }
   function awning(g, w, depth, x, y, z, color) {
     const tex = V.awningTex(color).clone(); tex.repeat.set(Math.max(2, Math.round(w / 1.2)), 1); tex.needsUpdate = true;
@@ -103,7 +118,9 @@
     const gh = Math.min(2.7, h * 0.52);
     shopfront(g, rec, gh, w * 0.28);
     awning(g, w * 0.9, 1.7, 0, gh + 0.78, d / 2 + 0.78, rec.accent);
-    signPlate(g, rec, Math.min(w * 0.92, 13.5), 0, Math.min(h - 0.95, gh + 1.9), d / 2 + 0.1);
+    // the sign sits in the band between the awning's top edge (it tilts up to gh + 1.12 at the wall) and the parapet
+    const band = signBand(gh + 1.18, h - 0.12, Math.min(w * 0.92, 13.5));
+    signPlate(g, rec, band.w, 0, band.y, d / 2 + 0.1);
     acUnits(g, w, d, h + 0.45, rand, w > 12 ? 2 : 1);
     if (rec.roofStyle === 'pizza') {
       cyl(g, 0.12, 0.12, 2.4, 0, h + 0.45, d / 2 - 2, '#555');
@@ -121,7 +138,7 @@
     box(g, w * 0.6, 0.5, 3.2, 0, h - 1.05, d / 2 + 1.2, '#f4f1ea');
     gable(g, w * 0.6, 3.2, 1.4, 0, h - 0.55, d / 2 + 1.2, '#e6e1d4', 0.1);
     plane(g, w * 0.4, 2.6, 0, 1.9, d / 2 + 0.07, glassMat());
-    signPlate(g, rec, Math.min(w * 0.9, 13), 0, h + 1.2, d / 2 - 0.2);
+    { const sw = Math.min(w * 0.9, 13); signPlate(g, rec, sw, 0, h + 0.95 + sw * 0.1875 / 2, d / 2 - 0.2); } // clear of the parapet and the portico ridge
     acUnits(g, w, d, h + 0.45, rand, 2);
   };
 
@@ -297,7 +314,7 @@
     // roof dumbbell
     cyl(g, 0.18, 0.18, 4.2, 0, h + 1.9, -d * 0.2, '#7d8493', 10).rotation.z = Math.PI / 2;
     for (const sx of [-1, 1]) cyl(g, 0.9, 0.9, 0.5, sx * 2.2, h + 1.0, -d * 0.2, rec.accent, 20).rotation.z = Math.PI / 2;
-    signPlate(g, rec, Math.min(w * 0.9, 13), 0, h - 1.2, d / 2 + 0.12);
+    { const sw = Math.min(w * 0.9, 13); signPlate(g, rec, sw, 0, h - 0.42 - sw * 0.1875 / 2, d / 2 + 0.12); } // clear of the accent band under the cornice
     acUnits(g, w, d, h + 0.6, rand, 2);
   };
 
@@ -375,7 +392,7 @@
     plane(g, w * 0.7, 2.2, 0, 1.5, d / 2 + 0.06, glassMat());
     box(g, 0.6, 9, 0.6, -w / 2 - 4, 0, d / 2 + 2, '#9aa0aa');
     signPlate(g, rec, 9, -w / 2 - 4, 9.8, d / 2 + 2.35, 'USED CARS');
-    signPlate(g, rec, Math.min(w * 0.9, 12), 0, h + 1.2, d / 2 + 0.1);
+    { const sw = Math.min(w * 0.9, 12); signPlate(g, rec, sw, 0, h + 0.45 + sw * 0.1875 / 2, d / 2 + 0.1); } // stands on the cornice
   };
 
   S.watertower = function (g, rec, rand) {
@@ -391,7 +408,8 @@
     const roof = new T.Mesh(new T.ConeGeometry(4.7, 3, 28), M('#7d8794', { flat: true })); roof.position.y = 26.5 + 1.5 - 1.5 + 0.0; roof.position.y = 28; roof.castShadow = true; g.add(roof);
     cyl(g, 0.12, 0.12, 2, 0, 29, 0, '#555', 8);
     box(g, 0.25, 22, 0.25, 4.9, 0, 0, '#6b7480');
-    signPlate(g, rec, 7.2, 0, 24.6, 4.0).rotation.y = 0;
+    // v7: the sign wraps the tank (it used to be a flat plate that cut through the curved wall)
+    signCurved(g, rec, 7.2, 4.4, 24.6, 0.08);
     const ring2 = cyl(g, 5.2, 5.2, 0.2, 0, 19.5, 0, '#777f8a', 28, { noCast: true });
   };
 
@@ -430,6 +448,33 @@
     }
     box(g, w - 1, 0.5, 0.14, 0, 0.35, d / 2 - 0.34, hz, { noCast: true });
     signPlate(g, rec, 10, -w * 0.2, 2.9, d / 2 - 0.3);
+  };
+
+  // ---- empty lot (status 'empty'): tidy grass with a gravel patch and a low curb. No label, no picking, no sign. --------------
+  /** Same frame as a building (centred on its lot, rotated by its facing) so it drops into the slot the building left. */
+  V.buildEmptyLot = function (rec) {
+    const group = new T.Group(); group.name = 'empty-' + rec.id;
+    group.userData = { id: rec.id, emptyLot: true };
+    group.position.set(rec.x, 0, rec.z); group.rotation.y = ROT[rec.facing || 'S'];
+    const w = rec.w + (rec.style === 'house' ? 5 : 2.8), d = rec.d + (rec.style === 'house' ? 5 : 2.8), cx = rec.style === 'house' ? 2 : 0;
+    box(group, w, 0.2, d, cx, 0, 0, '#9fc77f', { noCast: true });                          // mown grass
+    box(group, w * 0.42, 0.22, d * 0.36, cx - w * 0.16, 0, d * 0.12, '#b8a689', { noCast: true }); // gravel where the building stood
+    const curb = M('#cfcac0', { rough: 0.9 }), ch = 0.38, t = 0.4;
+    box(group, w, ch, t, cx, 0, d / 2 - t / 2, curb, { noCast: true });
+    box(group, w, ch, t, cx, 0, -d / 2 + t / 2, curb, { noCast: true });
+    box(group, t, ch, d - 2 * t, cx + w / 2 - t / 2, 0, 0, curb, { noCast: true });
+    box(group, t, ch, d - 2 * t, cx - w / 2 + t / 2, 0, 0, curb, { noCast: true });
+    group.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
+    group.updateMatrixWorld(true);
+    return group;
+  };
+  /** Admin-only marker on an empty lot: a small "LOT AVAILABLE" board on a post (never in the public town). */
+  V.buildLotMarker = function (rec) {
+    const g = new T.Group(); g.name = 'lot-marker-' + rec.id; g.userData.noExport = true;
+    g.position.set(rec.x, 0, rec.z); g.rotation.y = ROT[rec.facing || 'S'];
+    const post = M('#6b7280'); box(g, 0.25, 3.2, 0.25, -1.6, 0, rec.d / 2 - 1, post); box(g, 0.25, 3.2, 0.25, 1.6, 0, rec.d / 2 - 1, post);
+    signPlate(g, { accent: '#d946ef', sign: 'LOT AVAILABLE' }, 4.4, 0, 3.0, rec.d / 2 - 0.85, 'LOT AVAILABLE');
+    g.updateMatrixWorld(true); return g;
   };
 
   // ---- public ----------------------------------------------------------------------------------------

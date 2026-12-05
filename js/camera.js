@@ -134,7 +134,8 @@
       return BASE_H / viewH;
     }
     update(dt) {
-      const k = 1 - Math.exp(-dt * 8.5); let moving = false;
+      // reduceMotion (Calm / prefers-reduced-motion): no easing, every move lands at once
+      const k = this.reduceMotion ? 1 : 1 - Math.exp(-dt * 8.5); let moving = false;
       for (const key of ['x', 'z', 'zoom', 'az', 'el']) {
         const diff = this.t[key] - this.s[key]; const eps = key === 'zoom' ? 0.0005 : key === 'az' || key === 'el' ? 0.0004 : 0.01;
         if (Math.abs(diff) > eps) { this.s[key] += diff * k; moving = true; } else this.s[key] = this.t[key];
