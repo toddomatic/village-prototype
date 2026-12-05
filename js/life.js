@@ -36,19 +36,32 @@
       else { lanes.push({ rd, dir: 1, w: rd.len * (0.2 + rd.mean) }); lanes.push({ rd, dir: -1, w: rd.len * (0.2 + rd.mean) }); }
     }
     const wsum = lanes.reduce((a, l) => a + l.w, 0), NCAR = cfg.life.cars, NWALK = cfg.life.walkers;
+    // lane geometry: a lane is a road polyline + a fixed sideways offset. Cars keep right (offset ±23 % of the road width, so
+    // opposite directions never share space); walkers use the sidewalk, shifted a little per direction.
+    const laneOff = (rd) => rd.r.width * (rd.r.ring ? 0.2 : 0.23), walkOff = (rd) => rd.r.width / 2 + 0.95, WALK_SHIFT = 0.52;
+    const _t = {};
+    const carSpec = lanes.map((ln) => ({ road: roads.indexOf(ln.rd), len: ln.rd.len, closed: !!ln.rd.r.closed, at(p, out) {
+      const sx = ln.dir > 0 ? p : ln.rd.len - p; sample(ln.rd, sx, _t); const lat = ln.dir * laneOff(ln.rd); out.x = _t.x - _t.dz * lat; out.z = _t.z + _t.dx * lat; return out; } }));
+    const walkLanes = []; roads.forEach((rd) => { for (const side of [-1, 1]) for (const dir of [1, -1]) walkLanes.push({ rd, side, dir }); });
+    const walkSpec = walkLanes.map((ln) => ({ road: roads.indexOf(ln.rd), len: ln.rd.len, closed: !!ln.rd.r.closed, at(p, out) {
+      const sx = ln.dir > 0 ? p : ln.rd.len - p; sample(ln.rd, sx, _t); const lat = ln.side * walkOff(ln.rd) + ln.dir * WALK_SHIFT; out.x = _t.x - _t.dz * lat; out.z = _t.z + _t.dx * lat; return out; } }));
+    const CAR = { len: 4.3, wid: 1.95 }, WALKER_R = 0.3 * 1.35;
+    const carSim = V.createTraffic({ lanes: carSpec, D: 6.6, len: CAR.len, gap: 1.6, accel: 3, brake: 6.5, rand, sample: 0.75 });
+    const walkSim = V.createTraffic({ lanes: walkSpec, D: 2.6, len: 2 * WALKER_R + 0.2, gap: 0.2, accel: 1.6, brake: 3.2, rand, sample: 0.4 });
     const cars = [];
-    for (const ln of lanes) {
-      const n = Math.max(ln.rd.r.ring ? 5 : 1, Math.round(NCAR * ln.w / wsum)); ln.speedBase = 0;
-      const gap = ln.rd.len / n, off = rand() * gap;
-      for (let i = 0; i < n; i++) cars.push({ ln, s0: off + i * gap, rank: 0 });
-    }
-    cars.forEach((c, i) => { c.rank = rand(); c.color = i; c.pres = 0; c.s = c.s0; });
+    lanes.forEach((ln, li) => {
+      const want = Math.max(ln.rd.r.ring ? 5 : 1, Math.round(NCAR * ln.w / wsum)), n = Math.min(want, Math.max(1, Math.floor(ln.rd.len / 11)));
+      for (let i = 0; i < n; i++) { const ag = carSim.add(li, 8, null); if (ag) { const c = { ln, ag, rank: 0, color: cars.length, pres: 0, v: 0 }; ag.user = c; cars.push(c); } }
+    });
+    cars.forEach((c) => { c.rank = rand(); });
     const walkers = [];
-    const sideRoads = roads.filter((rd) => !rd.r.ring || true);
     for (let i = 0; i < NWALK; i++) {
-      const rd = sideRoads[Math.floor(rand() * sideRoads.length)];
-      walkers.push({ rd, side: rand() < 0.5 ? -1 : 1, dir: rand() < 0.5 ? -1 : 1, s: rand() * rd.len, v: 1.0 + rand() * 0.8, rank: rand(), ph: rand() * 6.28, pres: 0 });
+      const v = 1.0 + rand() * 0.8; let ag = null, li = -1;
+      for (let t = 0; t < 12 && !ag; t++) { li = Math.floor(rand() * walkLanes.length); ag = walkSim.add(li, v, null); }
+      if (ag) { const w = { wl: walkLanes[li], ag, v, rank: rand(), ph: rand() * 6.28, pres: 0 }; ag.user = w; walkers.push(w); }
     }
+    const carS = (c) => (c.ln.dir > 0 ? c.ag.p : c.ln.rd.len - c.ag.p);        // position along the road polyline
+    const walkS = (w) => (w.wl.dir > 0 ? w.ag.p : w.wl.rd.len - w.ag.p);
 
     const lifeMat = (o) => new T.MeshLambertMaterial(o);
     const palette = ['#e5e7eb', '#f87171', '#60a5fa', '#fbbf24', '#2dd4bf', '#a78bfa', '#f472b6', '#94a3b8', '#fb923c', '#cbd5e1'].map((c) => new T.Color(c));
@@ -58,7 +71,7 @@
     const tmpC = new T.Color();
     cars.forEach((c, i) => { body.setColorAt(i, tmpC.copy(palette[(i * 7 + Math.floor(c.rank * 10)) % palette.length]).multiplyScalar(0.92)); });
     body.name = 'cars-live'; cabin.name = 'cars-cabin';
-    const head = new T.InstancedMesh(new T.CapsuleGeometry(0.3, 0.8, 3, 8), lifeMat({ color: '#ffffff' }), NWALK);
+    const head = new T.InstancedMesh(new T.CapsuleGeometry(0.3, 0.8, 3, 8), lifeMat({ color: '#ffffff' }), Math.max(1, walkers.length));
     const shirts = ['#d946ef', '#22d3ee', '#facc15', '#ea580c', '#a5b4fc', '#f472b6', '#e2e8f0', '#94a3b8'].map((c) => new T.Color(c));
     walkers.forEach((w, i) => head.setColorAt(i, shirts[i % shirts.length]));
     head.name = 'walkers';
@@ -131,30 +144,36 @@
 
     // ---- per-frame --------------------------------------------------------------------------------------------------
     const _o = new T.Object3D(), _s = {}, sm = new T.Matrix4();
-    const laneOff = (rd) => rd.r.width * (rd.r.ring ? 0.2 : 0.23), walkOff = (rd) => rd.r.width / 2 + 0.95;
     let carFrac = 1, walkFrac = 1, lastActive = 0;
+    /** One physics step of the cars and walkers (no drawing). Exposed so tests can fast-forward the town. */
+    function simStep(dt) {
+      if (!(dt > 0)) return;
+      const st = env.state(), slow = 1 - 0.3 * st.rain - 0.35 * st.snowfall;
+      for (const c of cars) { const rd = c.ln.rd, load = lerpLoad(rd, carS(c)); c.ag.vFree = Math.max(1.2, (rd.r.ring ? 7 : rd.r.cls === 'arterial' ? 10.5 : 9) * (1 - 0.72 * Math.pow(load, 1.6)) * slow); }
+      carSim.step(dt); walkSim.step(dt);
+    }
     function place(dt, now) {
+      if (enabled) simStep(dt);
       const st = env.state(), act = env.activity(), wk = env.walkers();
       const nC = Math.round(ncarMax * clamp(act, 0, 1)), nW = Math.round(NWALK * clamp(wk, 0, 1));
-      let ci = 0;
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i], rd = c.ln.rd, want = c.rank * ncarMax < nC ? 1 : 0;
         c.pres += (want - c.pres) * Math.min(1, dt * 2.2);
-        if (enabled) { const load = lerpLoad(rd, c.s), v = (rd.r.ring ? 7 : rd.r.cls === 'arterial' ? 10.5 : 9) * (1 - 0.72 * Math.pow(load, 1.6)) * (1 - 0.3 * st.rain - 0.35 * st.snowfall); c.s += c.ln.dir * Math.max(1.2, v) * dt; if (!rd.r.closed) { if (c.s > rd.len) c.s -= rd.len; else if (c.s < 0) c.s += rd.len; } }
+        if (c.jump) { c.pres = 0; c.jump = false; }
         // heading-aware sample (travelling in lane.dir); fade in/out near the open ends of a road
-        const sS = rd.r.closed ? c.s : clamp(c.s, 0, rd.len); sample(rd, sS, _s);
+        const sS = carS(c); sample(rd, rd.r.closed ? sS : clamp(sS, 0, rd.len), _s);
         const hx = _s.dx * c.ln.dir, hz = _s.dz * c.ln.dir, o = laneOff(rd);
-        let sc = clamp(c.pres, 0, 1); if (!rd.r.closed) sc *= Math.min(1, Math.min(c.s, rd.len - c.s) / 7);
+        let sc = clamp(c.pres, 0, 1); if (!rd.r.closed) sc *= Math.min(1, Math.min(sS, rd.len - sS) / 7);
         _o.position.set(_s.x - hz * o, 0.62, _s.z + hx * o); _o.rotation.set(0, -Math.atan2(hz, hx), 0); _o.scale.set(sc, sc, sc); _o.updateMatrix(); body.setMatrixAt(i, _o.matrix);
         _o.position.y = 1.55; _o.translateX(-0.35); _o.updateMatrix(); cabin.setMatrixAt(i, _o.matrix);
         _o.position.set(_s.x - hz * o + hx * 2.1 * sc, 0.34, _s.z + hx * o + hz * 2.1 * sc); _o.scale.set(5.5 * sc, 1, 1.9 * sc); _o.rotation.set(0, -Math.atan2(hz, hx), 0); _o.updateMatrix(); heads.setMatrixAt(i, _o.matrix);
       }
       for (let i = 0; i < walkers.length; i++) {
-        const w = walkers[i], rd = w.rd, want = w.rank * NWALK < nW ? 1 : 0; w.pres += (want - w.pres) * Math.min(1, dt * 2);
-        if (enabled) { w.s += w.dir * w.v * dt; if (!rd.r.closed) { if (w.s > rd.len) w.s -= rd.len; else if (w.s < 0) w.s += rd.len; } }
-        sample(rd, rd.r.closed ? w.s : clamp(w.s, 0, rd.len), _s);
-        const o = walkOff(rd) * w.side, px = _s.x - _s.dz * o, pz = _s.z + _s.dx * o;
-        let sc = clamp(w.pres, 0, 1) * 1.35; if (!rd.r.closed) sc *= Math.min(1, Math.min(w.s, rd.len - w.s) / 5);
+        const w = walkers[i], rd = w.wl.rd, want = w.rank * NWALK < nW ? 1 : 0; w.pres += (want - w.pres) * Math.min(1, dt * 2);
+        if (w.jump) { w.pres = 0; w.jump = false; }
+        const sS = walkS(w); sample(rd, rd.r.closed ? sS : clamp(sS, 0, rd.len), _s);
+        const o = w.wl.side * walkOff(rd) + w.wl.dir * WALK_SHIFT, px = _s.x - _s.dz * o, pz = _s.z + _s.dx * o;
+        let sc = clamp(w.pres, 0, 1) * 1.35; if (!rd.r.closed) sc *= Math.min(1, Math.min(sS, rd.len - sS) / 5);
         const bob = Math.abs(Math.sin(tAcc * 6 * w.v + w.ph)) * 0.18;
         _o.position.set(px, 1.1 + 0.95 * sc * 0.5 + bob * sc, pz); _o.rotation.set(0, 0, 0); _o.scale.set(sc, sc, sc); _o.updateMatrix(); head.setMatrixAt(i, _o.matrix);
       }
@@ -183,6 +202,13 @@
       enabled: () => enabled,
       setPixelRatio(r) { pxU.value = r; }, time: () => tAcc,
       counts: () => ({ cars: cars.length, walkers: walkers.length, lamps: lamps.length }),
+      simStep,
+      /** footprints for the overlap tests: cars as oriented boxes, walkers as circles (all at full size) */
+      carBoxes(full) { return cars.map((c, i) => { const rd = c.ln.rd, sS = carS(c); sample(rd, rd.r.closed ? sS : clamp(sS, 0, rd.len), _s); const hx = _s.dx * c.ln.dir, hz = _s.dz * c.ln.dir, o = laneOff(rd); const f = (full ? 1 : clamp(c.pres, 0, 1)) * (rd.r.closed ? 1 : Math.min(1, Math.min(sS, rd.len - sS) / 7)); return { i, x: _s.x - hz * o, z: _s.z + hx * o, hx, hz, hl: CAR.len / 2 * f, hw: CAR.wid / 2 * f, road: rd.r.id, dir: c.ln.dir, v: c.ag.v, shown: f }; }); },
+      walkerCircles(full) { return walkers.map((w, i) => { const rd = w.wl.rd, sS = walkS(w); sample(rd, rd.r.closed ? sS : clamp(sS, 0, rd.len), _s); const o = w.wl.side * walkOff(rd) + w.wl.dir * WALK_SHIFT; const f = (full ? 1 : clamp(w.pres, 0, 1)) * (rd.r.closed ? 1 : Math.min(1, Math.min(sS, rd.len - sS) / 5)); return { i, x: _s.x - _s.dz * o, z: _s.z + _s.dx * o, r: WALKER_R * f, shown: f, road: rd.r.id, side: w.wl.side, dir: w.wl.dir, s: +sS.toFixed(1) }; }); },
+      traffic: () => ({ cars: carSim.stats(), walkers: walkSim.stats() }),
+      /** the sideways offset of every lane from its road's centre line (signed; opposite directions have opposite signs) */
+      laneInfo: () => ({ cars: lanes.map((ln) => ({ road: ln.rd.r.id, dir: ln.dir, off: ln.dir * laneOff(ln.rd), width: ln.rd.r.width })), carWidth: CAR.wid, walkers: walkLanes.map((ln) => ({ road: ln.rd.r.id, side: ln.side, dir: ln.dir, off: ln.side * walkOff(ln.rd) + ln.dir * WALK_SHIFT })), walkerR: WALKER_R }),
     };
   };
 })();

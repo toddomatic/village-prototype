@@ -1,5 +1,5 @@
 /* quests.js — simple quests (config-driven, see town-config.js) with a glowing waypoint beam and an animated road path
- * from where you last were to the target. Quests complete themselves when the thing they ask for happens.
+ * from the road node nearest the middle of the current view to the target (recomputed once the camera settles). Quests complete themselves when the thing they ask for happens.
  */
 (function () {
   const V = (window.Village = window.Village || {});
@@ -14,7 +14,10 @@
     const root = new T.Group(); root.name = 'quest-waypoint'; root.userData.noExport = true; root.visible = false; scene.add(root);
     const uTime = { value: 0 }, uOn = { value: 1 };
     const listeners = [];
-    let activeId = null, showPath = true, from = null;
+    let activeId = null, showPath = true;
+    const MIN_LEG = 24;            // metres: a route shorter than this gets a longer approach so there is always something to follow
+    const SETTLE_MS = 400;         // camera must be still this long before the start is re-checked
+    let startNode = -1, viewT = 0, viewKey = '', recomputes = 0, lastInfo = null;
 
     // ---- road graph (from the simulated road polylines) ------------------------------------------------------------------
     const data = D.simulate();
@@ -106,12 +109,35 @@
       listeners.forEach((f) => f(state()));
     }
     function targetOf(q) { return q && q.type === 'visit' && recs[q.target] ? recs[q.target] : null; }
+    const view = { x: 0, z: 0 };      // centre of what the camera is looking at (rig target, top-down or isometric)
+    const polyLen = (pts) => { let l = 0; for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return l; };
+    /** A road node a short drive from `b` (at least `minDist` along the road), so the learner always has a leg to follow. */
+    function approachNode(b, minDist) {
+      const dist = new Float32Array(nodes.length).fill(1e9), done = new Uint8Array(nodes.length); dist[b] = 0; let best = -1, bestD = 0;
+      for (let it = 0; it < nodes.length; it++) {
+        let u = -1, bd = 1e9; for (let i = 0; i < nodes.length; i++) if (!done[i] && dist[i] < bd) { bd = dist[i]; u = i; }
+        if (u < 0) break; done[u] = 1;
+        if (dist[u] >= minDist) { // first node far enough; prefer one that is also on a different road than the target's node (a bend, not a dead straight)
+          return u;
+        }
+        if (dist[u] > bestD) { bestD = dist[u]; best = u; }
+        for (const [v, w] of adj[u]) if (dist[u] + w < dist[v]) dist[v] = dist[u] + w;
+      }
+      return best < 0 ? b : best;
+    }
+    function startFor(b) {
+      let a = nearest(view.x, view.z);
+      let path = route(a, b);
+      if (a === b || polyLen(path) < MIN_LEG) { a = approachNode(b, MIN_LEG + 6); path = route(a, b); }
+      return { a, path };
+    }
     function refreshWaypoint() {
       const q = QC.find((x) => x.id === activeId), rec = targetOf(q);
-      if (!rec) { root.visible = false; wake(); return; }
-      const start = from && recs[from] ? recs[from]._center : [0, 0];
-      const a = nearest(start[0], start[1]), b = nearest(rec._center[0], rec._center[1]);
-      const path = route(a, b); const end = path[path.length - 1] || [rec._center[0], rec._center[1]];
+      if (!rec) { root.visible = false; startNode = -1; wake(); return; }
+      const b = nearest(rec._center[0], rec._center[1]);
+      const { a, path } = startFor(b); startNode = a; recomputes++;
+      lastInfo = { start: [nodes[a].x, nodes[a].z], node: a, viewNode: nearest(view.x, view.z), target: b, length: polyLen(path), points: path.length, view: [view.x, view.z] };
+      const end = path[path.length - 1] || [rec._center[0], rec._center[1]];
       // last leg: from the road to the building's door side
       const bb = rec._bbox, dx = rec._center[0] - end[0], dz = rec._center[1] - end[1], dl = Math.hypot(dx, dz) || 1;
       const hw = (bb.max[0] - bb.min[0]) / 2, hd = (bb.max[2] - bb.min[2]) / 2, tCut = Math.max(0, dl - Math.min(hw / Math.max(1e-3, Math.abs(dx / dl)), hd / Math.max(1e-3, Math.abs(dz / dl))) - 1.2);
@@ -121,20 +147,34 @@
       beam.position.set(rec._center[0], 23 + 0.6, rec._center[1]); const r = Math.max(hw, hd) + 3; ring.position.set(rec._center[0], 0.7, rec._center[1]); ring.scale.set(r, 1, r);
       root.visible = true; ribbon.visible = showPath; wake();
     }
+    /** Called every frame with the camera's current target: cheap compare; re-check the start only after it has been still for a moment. */
+    let settleT = 0;
+    function watchView(x, z, zoom) {
+      const k = Math.round(x * 4) + ',' + Math.round(z * 4) + ',' + Math.round(zoom * 400);
+      if (k === viewKey) return; viewKey = k; view.x = x; view.z = z;
+      clearTimeout(settleT); settleT = setTimeout(settle, SETTLE_MS);
+    }
+    function settle() {
+      const q = QC.find((x) => x.id === activeId), rec = targetOf(q); if (!rec) return;
+      // only the road node nearest the view centre matters: if it is unchanged, the route stays exactly as it is
+      if (lastInfo && lastInfo.viewNode === nearest(view.x, view.z) && lastInfo.target === nearest(rec._center[0], rec._center[1])) return;
+      refreshWaypoint();
+    }
     function state() {
       const q = QC.find((x) => x.id === activeId);
       return { active: q || null, target: targetOf(q) ? q.target : null, showPath, done: QC.filter((x) => done(x.id)).length, total: QC.length, list: QC.map((x) => ({ q: x, done: done(x.id), active: x.id === activeId })) };
     }
     // signals from the rest of the app
-    progress.onChange((snap, why) => { if (why === 'reset') { from = null; activeId = null; } check(false); });
+    progress.onChange((snap, why) => { if (why === 'reset') { activeId = null; lastInfo = null; } check(false); });
     env.onChange(() => check(false));
     function tick(time) { uTime.value = time; return false; }
     check(true);
 
     return {
-      root, tick, state, check, notifyVisit(id) { from = id; if (QC.find((x) => x.id === activeId) && targetOf(QC.find((x) => x.id === activeId))) refreshWaypoint(); },
+      root, tick, state, check, notifyVisit() { /* the route now starts from the view centre, not the last visit */ }, watchView,
+      routeInfo: () => lastInfo && Object.assign({ recomputes }, lastInfo), settleNow: settle, nodeCount: () => nodes.length, nearestNode: (x, z) => { const i = nearest(x, z); return [nodes[i].x, nodes[i].z]; },
       setShowPath(on) { showPath = !!on; ribbon.visible = showPath; wake(); listeners.forEach((f) => f(state())); },
-      onUpdate(f) { listeners.push(f); }, reset() { from = null; activeId = null; check(true); },
+      onUpdate(f) { listeners.push(f); }, reset() { activeId = null; lastInfo = null; check(true); },
       targetPoint() { const q = QC.find((x) => x.id === activeId), r = targetOf(q); return r ? r._center : null; },
       animated: () => root.visible,
     };
