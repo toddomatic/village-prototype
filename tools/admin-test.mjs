@@ -37,6 +37,15 @@ async function phpAdmin(check, browser) {
     await p.fill('#ed-name', 'Slice House Pizza & Pasta'); await p.waitForTimeout(400);
     let fr = previewFrame(p);
     check('admin[php]: name edit shows in the preview instantly', (await fr.evaluate(() => VillageApp.recs.pizza.name)) === 'Slice House Pizza & Pasta' && (await p.evaluate(() => VillageAdmin.S.preview.n)) === loads0);
+    const sg = await fr.evaluate(() => { const r = VillageApp.recs.pizza, fg = Village.luma(r.accent) > 0.45 ? '#15151b' : '#ffffff', t = Village.signTex(r.sign, r.accent, fg); let used = false; VillageApp.scene.traverse((o) => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { if (m.map === t) used = true; }); }); return { sign: r.sign, used }; });
+    check('admin[php]: v7 the sign follows the name live (uppercase, no rebuild)', sg.sign === 'SLICE HOUSE PIZZA & PASTA' && sg.used && (await p.evaluate(() => VillageAdmin.S.preview.n)) === loads0 && await p.evaluate(() => document.getElementById('ed-signmatch').checked && document.getElementById('ed-sign').disabled && document.getElementById('ed-sign').value === 'SLICE HOUSE PIZZA & PASTA'), sg);
+    await p.uncheck('#ed-signmatch'); await p.fill('#ed-sign', 'Slice!'); await p.waitForTimeout(400);
+    const sg2 = await fr.evaluate(() => VillageApp.recs.pizza.sign);
+    check('admin[php]: v7 unticking "Sign matches business name" allows a custom sign', sg2 === 'SLICE!' && await p.evaluate(() => VillageAdmin.S.draft.buildings.pizza.signMatchesName === false && VillageAdmin.S.draft.buildings.pizza.sign === 'SLICE!'), sg2);
+    await p.check('#ed-signmatch'); await p.waitForTimeout(400);
+    check('admin[php]: v7 ticking it again puts the name back on the sign', (await fr.evaluate(() => VillageApp.recs.pizza.sign)) === 'SLICE HOUSE PIZZA & PASTA');
+    const chrome = await fr.evaluate(() => ['#info', '#mapbox', '#sidebar', '#dock', '#statsbar', '#tour'].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).display : 'none'; }));
+    check('admin[php]: v7 the admin preview hides the info card, minimap and other chrome', chrome.every((d) => d === 'none'), chrome);
     check('admin[php]: list + dirty count update', await p.evaluate(() => /Slice House Pizza & Pasta/.test(document.getElementById('blist').textContent) && /1/.test(document.getElementById('dirty').textContent)));
     await p.fill('#ed-desc', 'Wood-fired since 1998.'); await p.waitForTimeout(300);
     check('admin[php]: description shows on the preview info card', await fr.evaluate(() => { VillageApp.select('pizza'); const d = document.getElementById('info-desc'); return !d.hidden && /Wood-fired/.test(d.textContent); }));
@@ -49,12 +58,16 @@ async function phpAdmin(check, browser) {
     check('admin[php]: clicking a building in the preview selects it in the editor', !!(target && target.id) && await p.evaluate((id) => VillageAdmin.S.selected === id && document.querySelector('#tab-building h2').textContent === VillageAdmin.S.draft.buildings[id].name, target.id), { target, sel: await p.evaluate(() => VillageAdmin.S.selected) });
 
     // structural edit → rebuilt preview, then undo
-    await p.click('.bitem[data-id="dental"]'); let n0 = await nNow(p); await p.uncheck('#ed-visible'); await rebuilt(p, n0);
+    await p.click('.bitem[data-id="dental"]'); let n0 = await nNow(p); await p.selectOption('#ed-status', 'empty'); await rebuilt(p, n0);
     fr = previewFrame(p);
-    check('admin[php]: hiding a building rebuilds the preview without it', await fr.evaluate(() => !VillageApp.recs.dental && !!VillageApp.recs.pizza));
+    check('admin[php]: v7 making a building an empty lot rebuilds the preview with a tidy lot + admin marker', await fr.evaluate(() => { let marker = false; VillageApp.scene.traverse((o) => { if (o.name === 'lot-marker-dental') marker = true; }); return !VillageApp.recs.dental && !!VillageApp.recs.pizza && VillageApp.lotsBuilt().includes('empty-dental') && marker; }));
+    check('admin[php]: v7 the editor list marks it as an empty lot', await p.evaluate(() => /empty lot/i.test(document.querySelector('.bitem[data-id="dental"]').textContent)));
     check('admin[php]: preview keeps the edited name across a rebuild', (await fr.evaluate(() => VillageApp.recs.pizza.name)) === 'Slice House Pizza & Pasta');
     n0 = await nNow(p); await p.click('#btn-undo'); await rebuilt(p, n0);
-    check('admin[php]: Undo brings the building back', await p.evaluate(() => !VillageAdmin.S.draft.buildings.dental.hidden && document.getElementById('ed-visible').checked) && await previewFrame(p).evaluate(() => !!VillageApp.recs.dental));
+    check('admin[php]: Undo brings the building back', await p.evaluate(() => VillageAdmin.S.draft.buildings.dental.status === 'active' && document.getElementById('ed-status').value === 'active') && await previewFrame(p).evaluate(() => !!VillageApp.recs.dental));
+    n0 = await nNow(p); await p.selectOption('#ed-status', 'soon'); await rebuilt(p, n0);
+    check('admin[php]: v7 "Coming soon" keeps the building in the preview, marked soon', await previewFrame(p).evaluate(() => VillageApp.recs.dental && VillageApp.course.status('dental') === 'soon'));
+    n0 = await nNow(p); await p.click('#btn-undo'); await rebuilt(p, n0);
 
     // fit check
     await p.click('.bitem[data-id="pizza"]'); await p.click('[data-tab="models"]');
@@ -106,8 +119,9 @@ async function phpAdmin(check, browser) {
     const exported = JSON.parse(fs.readFileSync(await ex.path(), 'utf8'));
     check('admin[php]: Export city.json downloads the draft', exported.buildings.pizza.name === 'Slice House Pizza & Pasta');
     exported.buildings.clinic.name = 'Imported Clinic'; const impF = path.join(TMP, 'import.json'); fs.writeFileSync(impF, JSON.stringify(exported));
-    await p.setInputFiles('#imp-file', impF); await p.waitForTimeout(400);
-    check('admin[php]: Import city.json loads it as unsaved changes', await p.evaluate(() => VillageAdmin.S.draft.buildings.clinic.name === 'Imported Clinic' && /Renamed .* → Imported Clinic/.test(document.getElementById('diff').textContent)));
+    await p.setInputFiles('#imp-file', impF);
+    const impOk = await p.waitForFunction(() => VillageAdmin.S.draft.buildings.clinic.name === 'Imported Clinic' && /Renamed .* → Imported Clinic/.test(document.getElementById('diff').textContent), null, { timeout: 10000 }).then(() => true, () => false);
+    check('admin[php]: Import city.json loads it as unsaved changes', impOk);
     await p.click('#btn-undo'); await p.waitForTimeout(300);
     check('admin[php]: Undo reverses an import', await p.evaluate(() => VillageAdmin.S.draft.buildings.clinic.name !== 'Imported Clinic'));
     await p.waitForSelector('#hist li button');
@@ -116,9 +130,12 @@ async function phpAdmin(check, browser) {
     const restored = JSON.parse(fs.readFileSync(path.join(srv.site, 'data/city.json'), 'utf8'));
     check('admin[php]: restoring the original revision republishes it', restored.buildings.pizza.name === 'Slice House Pizza' && restored.town.name === 'Maplewood');
 
+    await v7Admin(check, p, srv);
+
     await p.click('#who'); await p.fill('#pw-current', 'correct-horse-9'); await p.fill('#pw-next', 'battery-staple-10'); await p.click('#pw-go');
     await p.waitForFunction(() => document.getElementById('signin').hidden, null, { timeout: 10000 }).catch(() => {});
     const pwOk = await p.evaluate(() => document.getElementById('signin').hidden);
+    if (!pwOk) console.log('pw change error:', await p.evaluate(() => document.getElementById('signin').innerText.slice(0, 300)));
     // change it back through the same dialog (also proves the new password is the one that counts now)
     await p.click('#who'); await p.fill('#pw-current', 'battery-staple-10'); await p.fill('#pw-next', 'correct-horse-9'); await p.click('#pw-go');
     await p.waitForFunction(() => document.getElementById('signin').hidden, null, { timeout: 10000 }).catch(() => {});
@@ -144,7 +161,7 @@ async function githubAdmin(check, browser) {
   const srv = await staticServer();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  const calls = []; let blobN = 0, runPolls = 0;
+  const calls = []; let blobN = 0, runPolls = 0; const ghPresets = {};
   const city = fs.readFileSync(path.join(ROOT, 'data/city.json'));
   await ctx.route('https://api.github.com/**', async (route) => {
     const req = route.request(), u = new URL(req.url()), m = req.method(), auth = req.headers().authorization || '';
@@ -161,6 +178,11 @@ async function githubAdmin(check, browser) {
     if (rp === '/git/trees' && m === 'POST') return json(201, { sha: 'tree1' });
     if (rp === '/git/commits' && m === 'POST') return json(201, { sha: 'c0ffee1234567' });
     if (rp === '/git/refs/heads/main' && m === 'PATCH') return json(200, { object: { sha: body.sha } });
+    const pm = rp.match(/^\/contents\/data\/presets(?:\/([a-z0-9-]+)\.json)?$/);
+    if (pm && !pm[1] && m === 'GET') return Object.keys(ghPresets).length ? json(200, Object.keys(ghPresets).map((k) => ({ name: k + '.json', path: 'data/presets/' + k + '.json', type: 'file' }))) : json(404, { message: 'Not Found' });
+    if (pm && pm[1] && m === 'GET') return ghPresets[pm[1]] ? json(200, { sha: ghPresets[pm[1]].sha, content: ghPresets[pm[1]].content }) : json(404, { message: 'Not Found' });
+    if (pm && pm[1] && m === 'PUT') { if (ghPresets[pm[1]] && body.sha !== ghPresets[pm[1]].sha) return json(409, { message: 'sha mismatch' }); ghPresets[pm[1]] = { sha: 'p' + (++blobN), content: body.content }; return json(201, { content: { sha: ghPresets[pm[1]].sha } }); }
+    if (pm && pm[1] && m === 'DELETE') { delete ghPresets[pm[1]]; return json(200, {}); }
     if (rp === '/actions/runs') { runPolls++; return json(200, { workflow_runs: [{ status: runPolls < 2 ? 'in_progress' : 'completed', conclusion: runPolls < 2 ? null : 'success', html_url: 'https://github.com/toddomatic/village-prototype/actions/runs/1' }] }); }
     return json(404, { message: 'Not Found' });
   });
@@ -177,6 +199,16 @@ async function githubAdmin(check, browser) {
     check('admin[github]: a read-only token is refused (write check)', /read but not write/.test(await p.evaluate(() => document.querySelector('#signin .err-text').textContent)) && await p.evaluate(() => !VillageAdmin.S.user));
     await p.fill('#gh-token', 'good'); await p.click('#gh-go'); await p.waitForFunction(() => !!VillageAdmin.S.user); await ready(p);
     check('admin[github]: a write token signs in; token kept only in localStorage', await p.evaluate(() => JSON.parse(localStorage.getItem('village.admin.github')).token === 'good' && document.getElementById('readonly').hidden));
+    await p.click('[data-tab="usage"]'); await p.waitForSelector('#usage-pages');
+    check('admin[github]: v7 the Usage tab says counts come once it is hosted on your server', /available once the town is hosted on your server/.test(await p.evaluate(() => document.getElementById('usage-pages').textContent)));
+    await p.click('[data-tab="presets"]'); await p.fill('#preset-name', 'Spring onboarding'); await p.click('#preset-save');
+    await p.waitForSelector('#presets li[data-slug="spring-onboarding"]', { timeout: 10000 }).catch(() => {});
+    const put = calls.find((c) => c.m === 'PUT' && /\/contents\/data\/presets\/spring-onboarding\.json/.test(c.path));
+    check('admin[github]: v7 presets save to data/presets/<slug>.json in the repo', !!put && JSON.parse(Buffer.from(put.body.content, 'base64').toString()).city.buildings.pizza && await p.evaluate(() => !!document.querySelector('#presets li[data-slug="spring-onboarding"]')), put && put.path);
+    p.once('dialog', (d) => d.accept()); await p.click('#presets li[data-slug="spring-onboarding"] button[data-act="delete"]');
+    await p.waitForFunction(() => !document.querySelector('#presets li[data-slug="spring-onboarding"]'), null, { timeout: 10000 }).catch(() => {});
+    check('admin[github]: v7 deleting a preset removes the file', !ghPresets['spring-onboarding'] && calls.some((c) => c.m === 'DELETE'));
+    await p.click('[data-tab="building"]');
     await p.evaluate(() => { VillageAdmin.S.watchMs = 150; });
     await p.fill('#ed-name', 'Slice House Pizza & Pasta'); await p.click('[data-tab="models"]');
     await p.setInputFiles('#up-file', glbFile('gh.glb', 16, 7, 12));
@@ -192,13 +224,81 @@ async function githubAdmin(check, browser) {
   } finally { await ctx.close(); srv.stop(); }
 }
 
+/** v7 admin: Course tab, SCORM export (browser + server), presets, Usage. Signed in, PHP files backend. */
+async function v7Admin(check, p, srv) {
+  p.on('dialog', (d) => d.accept());
+  await p.click('[data-tab="course"]'); await p.waitForSelector('#course-summary');
+  check('admin[php]: v7 Course tab opens with a plain-words summary', /module/i.test(await p.evaluate(() => document.getElementById('course-summary').textContent)));
+  await p.fill('#course-title', 'Main Street onboarding'); await p.dispatchEvent('#course-title', 'change');
+  await p.selectOption('#course-version', '2004'); await p.waitForTimeout(200);
+  await p.uncheck('#course-all'); await p.waitForTimeout(200);
+  for (const id of await p.evaluate(() => [...document.querySelectorAll('#course-mods input[data-id]')].map((i) => i.dataset.id))) if (!['cityhall', 'pizza', 'clinic'].includes(id)) await p.uncheck(`#course-mods input[data-id="${id}"]`);
+  await p.selectOption('#course-rule', 'count'); await p.waitForTimeout(200); await p.fill('#course-count', '2'); await p.dispatchEvent('#course-count', 'change');
+  await p.fill('#course-mastery', '80'); await p.dispatchEvent('#course-mastery', 'change');
+  await p.uncheck('#course-free'); await p.waitForSelector('#course-path');
+  const C = await p.evaluate(() => VillageAdmin.S.draft.course);
+  check('admin[php]: v7 Course tab edits land in the draft (version, required, N of M, mastery, path)', C.title === 'Main Street onboarding' && C.scormVersion === '2004' && C.required.slice().sort().join() === 'cityhall,clinic,pizza' && C.rule === 'count' && C.count === 2 && C.masteryScore === 80 && C.freeRoam === false && (C.order || []).length === 3, C);
+  const pathNames = await p.evaluate(() => [...document.querySelectorAll('#course-path li b')].map((b) => b.textContent));
+  await p.click('#course-path li:nth-child(1) button[aria-label^="Move"][aria-label$="later"]'); await p.waitForTimeout(200);
+  const order2 = await p.evaluate(() => VillageAdmin.S.draft.course.order);
+  check('admin[php]: v7 learning path reorders with the arrows', pathNames.length === 3 && order2[1] === (C.order || [])[0], { pathNames, order2 });
+  await p.click('[data-tab="publish"]');
+  check('admin[php]: v7 the publish diff lists course changes', /course/i.test(await p.evaluate(() => document.getElementById('diff').innerText)));
+  await p.click('[data-tab="course"]');
+  // browser-built package
+  let [dl] = await Promise.all([p.waitForEvent('download', { timeout: 120000 }), p.click('#scorm-export')]);
+  let buf = fs.readFileSync(await dl.path());
+  const last = await p.evaluate(() => window.VillageAdmin.lastScorm && { files: VillageAdmin.lastScorm.files, man: VillageAdmin.lastScorm.manifest });
+  check('admin[php]: v7 "Export SCORM package" downloads a zip built in the browser (2004 manifest, three.js bundled)', buf.subarray(0, 2).toString() === 'PK' && /scorm2004\.zip$/.test(dl.suggestedFilename()) && last && /2004 4th Edition/.test(last.man) && last.files.includes('vendor/three/build/three.module.js') && !last.files.some((f) => /^(admin|api|storage|tools)\//.test(f)), { name: dl.suggestedFilename(), n: last && last.files.length });
+  check('admin[php]: v7 the export status says it is ready', /SCORM package ready/.test(await p.evaluate(() => document.getElementById('scorm-status').textContent)));
+  // server-built package (vendor off: no outbound network needed)
+  await p.uncheck('#scorm-vendor');
+  [dl] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('#scorm-server')]);
+  buf = fs.readFileSync(await dl.path());
+  check('admin[php]: v7 "Build on the server" downloads the zip from api/scorm.php', buf.subarray(0, 2).toString() === 'PK' && buf.length > 20000, { bytes: buf.length });
+  // presets
+  await p.click('[data-tab="presets"]'); await p.fill('#preset-name', 'Spring onboarding'); await p.click('#preset-save');
+  await p.waitForSelector('#presets li[data-slug="spring-onboarding"]', { timeout: 10000 }).catch(() => {});
+  check('admin[php]: v7 save the draft as a preset', await p.evaluate(() => !!document.querySelector('#presets li[data-slug="spring-onboarding"]')) && fs.existsSync(path.join(srv.site, 'storage/presets/spring-onboarding.json')));
+  await p.click('#presets li[data-slug="spring-onboarding"] button[data-act="duplicate"]');
+  await p.waitForFunction(() => document.querySelectorAll('#presets li[data-slug]').length === 2, null, { timeout: 10000 }).catch(() => {});
+  check('admin[php]: v7 duplicate a preset', await p.evaluate(() => document.querySelectorAll('#presets li[data-slug]').length === 2));
+  const [pex] = await Promise.all([p.waitForEvent('download'), p.click('#presets li[data-slug="spring-onboarding"] button[data-act="export"]')]);
+  const pj = JSON.parse(fs.readFileSync(await pex.path(), 'utf8'));
+  check('admin[php]: v7 export a preset as JSON', pj.type === 'village-preset' && pj.name === 'Spring onboarding' && pj.city.course.scormVersion === '2004');
+  await p.evaluate(() => { VillageAdmin.S.draft.course.title = 'Something else'; });
+  await p.click('#presets li[data-slug="spring-onboarding"] button[data-act="load"]');
+  await p.waitForFunction(() => VillageAdmin.S.draft.course && VillageAdmin.S.draft.course.title === 'Main Street onboarding', null, { timeout: 10000 }).catch(() => {});
+  check('admin[php]: v7 load a preset into the draft (unsaved until publish)', await p.evaluate(() => VillageAdmin.S.draft.course.title === 'Main Street onboarding' && VillageAdmin.S.draft.course.rule === 'count'));
+  pj.name = 'Imported preset'; const pf = path.join(TMP, 'preset.json'); fs.writeFileSync(pf, JSON.stringify(pj));
+  await p.setInputFiles('#preset-file', pf);
+  await p.waitForSelector('#presets li[data-slug="imported-preset"]', { timeout: 10000 }).catch(() => {});
+  check('admin[php]: v7 import a preset JSON file', await p.evaluate(() => !!document.querySelector('#presets li[data-slug="imported-preset"]')));
+  await p.click('#presets li[data-slug="imported-preset"] button[data-act="delete"]');
+  await p.waitForFunction(() => !document.querySelector('#presets li[data-slug="imported-preset"]'), null, { timeout: 10000 }).catch(() => {});
+  check('admin[php]: v7 delete a preset', await p.evaluate(() => !document.querySelector('#presets li[data-slug="imported-preset"]')) && !fs.existsSync(path.join(srv.site, 'storage/presets/imported-preset.json')));
+  // usage: write two visits straight into the store, then read them back through the tab
+  const day = new Date().toISOString().slice(0, 10), at = new Date().toISOString().slice(0, 19) + 'Z';
+  fs.mkdirSync(path.join(srv.site, 'storage/events'), { recursive: true });
+  fs.writeFileSync(path.join(srv.site, 'storage/events', day + '.jsonl'), [['s1', 'visit', 'pizza', null], ['s1', 'scenario_start', 'pizza', null], ['s1', 'module_complete', 'pizza', 90], ['s2', 'visit', 'pizza', null], ['s2', 'visit', 'clinic', null]].map(([sid, kind, building, score]) => JSON.stringify({ day, at, sid: sid.padEnd(16, '0'), kind, building, score, learner: null })).join('\n') + '\n');
+  await p.click('[data-tab="usage"]'); await p.waitForSelector('#usage-table', { timeout: 10000 }).catch(() => {});
+  const u = await p.evaluate(() => ({ rows: [...document.querySelectorAll('#usage-table tbody tr')].map((r) => [...r.children].map((c) => c.textContent)), funnel: [...document.querySelectorAll('#usage-funnel li')].map((l) => l.textContent), from: (document.getElementById('usage-from') || {}).value, on: document.getElementById('usage-on').checked }));
+  const pz = u.rows.find((r) => /Pizza/.test(r[0]));
+  check('admin[php]: v7 Usage tab shows per-building counts, the funnel and a date range', pz && pz[1] === '2' && pz[2] === '1' && pz[3] === '1' && pz[4] === '90%' && u.funnel.length >= 3 && /^\d{4}-\d{2}-\d{2}$/.test(u.from || ''), u);
+  await p.check('#usage-on');
+  check('admin[php]: v7 "Count visits" is opt-in and lands in the draft', !u.on && await p.evaluate(() => VillageAdmin.S.draft.analytics.enabled === true));
+  await p.click('#usage-clear'); await p.waitForTimeout(800);
+  check('admin[php]: v7 "Clear all usage data" empties it', await p.evaluate(() => !document.querySelector('#usage-table')));
+  await p.click('[data-tab="building"]');
+}
+
 export async function runAdminTests(check, browser) {
   if (hasPhp()) await phpAdmin(check, browser); else console.log('(php-cli not found: PHP admin tests skipped)');
   await githubAdmin(check, browser);
 }
 
 if (process.argv[1] && process.argv[1].endsWith('admin-test.mjs')) {
-  const require = createRequire(import.meta.url); const pw = require(process.env.PLAYWRIGHT || '/tmp/pw/node_modules/playwright-core');
+  const require = createRequire(import.meta.url); let pw; for (const x of [process.env.PLAYWRIGHT, 'playwright-core', '/tmp/pw/node_modules/playwright-core'].filter(Boolean)) { try { pw = require(x); break; } catch { /* next */ } }
   const exe = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((x) => fs.existsSync(x));
   const browser = await pw.chromium.launch({ executablePath: exe, args: ['--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   let fails = 0; const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || info === undefined ? '' : '  ' + JSON.stringify(info).slice(0, 400))); };

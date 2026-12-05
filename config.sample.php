@@ -14,6 +14,11 @@ return [
     'session_minutes' => 120,         // idle sign-out
     'login_max_failures' => 5,        // wrong passwords per IP before a 15-minute pause
     'login_window_minutes' => 15,
+    // Usage counts (admin -> Usage). Nothing is collected until the admin also turns "Count visits" on there.
+    // Set to false to switch api/events.php off for good. No IP addresses or names are ever stored.
+    'analytics' => true,
+    'analytics_keep_days' => 400,     // older usage rows are deleted
+    'max_presets' => 60,              // saved town presets (admin -> Presets)
     // Optional: move private storage outside the web root, e.g. '/home/USERNAME/village-storage'
     // 'storage_dir' => __DIR__ . '/storage',
 ];
