@@ -53,7 +53,8 @@
     return null;
   }
 
-  V.exportGLB = function (root) {
+  V.exportGLB = async function (root) {
+    if (!window.GLTFExporter) window.GLTFExporter = (await import('three/addons/exporters/GLTFExporter.js')).GLTFExporter; // loaded on demand (admin only)
     matCache.clear();
     const out = convert(root, {});
     out.name = 'village_layout';

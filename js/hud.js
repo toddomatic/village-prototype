@@ -1,5 +1,5 @@
-/* hud.js — the "game" surface: town stats bar, quest banner, dock (quests / sky / life / sound / photo),
- * sky & weather panel, progress panel, mini-map, toasts and photo mode. DOM only (no three.js).
+/* hud.js — the "game" surface: town stats bar, quest banner, dock (quests / sky / life / sound),
+ * sky & weather panel, quests + course progress panel, mini-map and toasts. DOM only (no three.js).
  * Numbers come from the overlay simulation + town-config.js, so the bar always agrees with the layers.
  */
 (function () {
@@ -8,6 +8,7 @@
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const fmtHour = (h) => { h = ((h % 24) + 24) % 24; let H = Math.floor(h), M = Math.floor((h - H) * 60); const ap = H >= 12 ? 'PM' : 'AM'; H = H % 12 || 12; return `${H}:${String(M).padStart(2, '0')} ${ap}`; };
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (v) => (Math.abs(v) >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v));
 
   /** Headline numbers for the stats bar. Pure function of the simulation, the config and progress. */
@@ -25,11 +26,11 @@
   };
 
   V.createHUD = function (o) {
-    const { recs, rig, env, life, overlays, progress, quests, sound, actions } = o, cfg = o.cfg || V.townConfig.data, L = V.layout;
+    const { recs, rig, env, life, overlays, progress, quests, sound, actions } = o, course = o.course || null, cfg = o.cfg || V.townConfig.data, L = V.layout;
     const D = V.overlayData;
 
     // ---- notifications: one-line lane under the top chrome, queued, never stacked -----------------
-    const ICONS = { visit: '✓', quest: '✦', level: '★', info: '◐', pause: '❚❚', reset: '↺' };
+    const ICONS = { visit: '✓', quest: '✦', level: '★', info: '◐', pause: '❚❚', reset: '↺', module: '◆', course: '★' };
     const activityLog = [];
     let toastQueue = [], toastCurrent = null, toastTimer = 0, xpAnim = 0;
 
@@ -50,7 +51,7 @@
       const add = (e) => { if (visibleEl(e)) list.push(rectOf(e)); };
       add($('topbar')); add($('stats-pill')); add($('statsbar')); add($('activity'));
       if (document.body.classList.contains('more-open')) add(document.querySelector('#topbar .controls'));
-      ['info', 'layers', 'sky', 'quests', 'help', 'quest', 'dock'].forEach((id) => add($(id)));
+      ['info', 'layers', 'sky', 'quests', 'help', 'quest', 'dock', 'tour', 'a11y'].forEach((id) => add($(id)));
       const side = $('sidebar'); if (side && side.classList.contains('open')) add(side);
       return list;
     }
@@ -263,6 +264,7 @@
     }
     function pumpToast() {
       if (toastCurrent) return;
+      if (document.body.classList.contains('tour-open')) { clearTimeout(pumpToast.hold); pumpToast.hold = setTimeout(pumpToast, 700); return; } // the tour has the floor
       const item = toastQueue.shift();
       if (!item) { placeLane(); return; }
       const lane = $('toasts'); if (!lane) return;
@@ -315,6 +317,22 @@
     // ---- stats bar ---------------------------------------------------------------------------------------------------------
     let prev = {};
     function setNum(id, text, key) { const b = $(id).querySelector('b'); if (b.textContent !== text) { b.textContent = text; if (key && prev[key] != null && prev[key] !== text) { $(id).classList.remove('pulse'); void $(id).offsetWidth; $(id).classList.add('pulse'); } } prev[key] = text; }
+    // custom stat labels from the admin (Town tab): Population / Happiness / Budget by default
+    (function applyLabels() {
+      const lb = cfg.labels || {}, set = (id, t) => { if ($(id) && t) $(id).textContent = t; };
+      set('lbl-pop', lb.population); set('lbl-happy', lb.happiness); set('lbl-budget', lb.budget);
+      set('pill-lbl-pop', lb.population && lb.population.toLowerCase().slice(0, 10)); set('pill-lbl-happy', lb.happiness && lb.happiness.toLowerCase().slice(0, 10));
+    })();
+    function courseText() { const c = course.counts(); return (cfg.copy.courseProgress || '{done} of {total} modules complete').replace('{done}', c.done).replace('{total}', c.total); }
+    function refreshCourse() {
+      const box = $('st-course'); if (!box) return;
+      const c = course ? course.counts() : { total: 0 };
+      box.hidden = !c.total; if (!c.total) return;
+      $('st-modules').textContent = c.done + ' / ' + c.total; box.querySelector('u').style.width = Math.round(c.done / c.total * 100) + '%';
+      box.title = courseText() + (c.met ? ' · course complete' : '') + ' — click for details'; box.classList.toggle('met', !!c.met);
+      box.setAttribute('aria-label', 'Course: ' + courseText());
+      if (!$('quests').hidden) renderQuests();
+    }
     function refreshStats() {
       const s = V.townStats(progress, cfg), es = env.state(), now = new Date(), lv = progress.level();
       setNum('st-pop', s.population.toLocaleString('en-US'), 'pop');
@@ -380,7 +398,19 @@
     function renderQuests() {
       if (QP.hidden) return; const st = quests.state(), lv = progress.level(), s = V.townStats(progress, cfg);
       QP.innerHTML = ''; ensureHandle(QP);
-      const head = el('div', 'ph', `<h2>Quests &amp; progress</h2><span>${lv.title} · ${lv.xp} XP${lv.to ? ' · next at ' + lv.to : ''}</span>`); const x = el('button', 'x', '×'); x.onclick = () => openPop('quests', false); head.appendChild(x); QP.appendChild(head);
+      const head = el('div', 'ph', `<h2>Quests &amp; progress</h2><span>${lv.title} · ${lv.xp} XP${lv.to ? ' · next at ' + lv.to : ''}</span>`); const x = el('button', 'x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close quests'); x.onclick = () => openPop('quests', false); head.appendChild(x); QP.appendChild(head);
+      if (course && course.counts().total) {
+        const c = course.counts(), nx = course.next(), title = (cfg.course && cfg.course.title) || 'Your course';
+        const cp = el('div', 'prog course-prog');
+        cp.appendChild(el('h3', '', esc(title)));
+        cp.appendChild(el('div', '', `<b>${c.done}</b> of ${c.total} modules complete${c.met ? ' · all done, nicely played' : ''}`));
+        cp.appendChild(el('i', 'bar', `<u style="width:${Math.round(c.done / c.total * 100)}%"></u>`));
+        if (!c.met && nx && recs[nx]) {
+          const go = el('button', 'ghost next-mod', 'Next up: ' + esc(recs[nx].name) + ' →'); go.type = 'button';
+          go.onclick = () => { openPop('quests', false); actions.select && actions.select(nx); }; cp.appendChild(go);
+        }
+        QP.appendChild(cp);
+      }
       const pr = el('div', 'prog', `<div><b>${s.explored}</b> of ${s.total} places explored</div><i class="bar"><u style="width:${Math.round(s.explored / s.total * 100)}%"></u></i>`); QP.appendChild(pr);
       if (activityLog.length) {
         const rec = el('div', 'act-mini'); rec.appendChild(el('h3', '', 'Recent activity'));
@@ -398,6 +428,7 @@
       rs.onclick = () => { if (!armed) { armed = 1; rs.textContent = 'Really reset?'; rs.classList.add('warn'); setTimeout(() => { armed = 0; rs.textContent = 'Reset progress'; rs.classList.remove('warn'); }, 3500); } else { armed = 0; progress.reset(); quests.reset(); toast('Progress cleared. Fresh start, ' + cfg.town.name + ' is all yours again.', ''); renderQuests(); } };
       foot.append(msg, rs); QP.appendChild(foot);
     }
+    if ($('st-course')) $('st-course').onclick = () => openPop('quests');
     $('btn-quests').onclick = () => openPop('quests'); $('btn-sky').onclick = () => openPop('sky'); $('st-time').onclick = () => openPop('sky'); $('st-xp').onclick = () => { if (V.phone && V.phone()) { $('stats-pill') && $('stats-pill').click(); } else { const on = $('activity') && $('activity').hidden; setActivityOpen(on); } };
 
     // ---- quest banner -----------------------------------------------------------------------------------------------------------
@@ -451,14 +482,13 @@
       };
     }
     function drawMap(force) {
-      if (document.body.classList.contains('photo')) return;
       if (V.phone && V.phone() && !document.body.classList.contains('map-open') && !force) return;
       const s = rig.s, q = quests.targetPoint(), key = [s.x.toFixed(1), s.z.toFixed(1), s.zoom.toFixed(3), s.az.toFixed(3), rig.mode, innerWidth, innerHeight].join('|');
       const pulse = q ? Math.floor(performance.now() / 120) : 0; if (!force && key === mapKey && !q) return; if (!force && key === mapKey && performance.now() - mapAt < 110) return; mapKey = key; mapAt = performance.now();
       mx.clearRect(0, 0, mc.width, mc.height); mx.drawImage(base, 0, 0);
       for (const id in recs) {
-        const r = recs[id], rc = L.rectOf(r), vis = progress.isVisited(id), col = L.CATEGORIES[r.type].color;
-        mx.globalAlpha = vis ? 1 : 0.38; mx.fillStyle = col; mx.fillRect(wx(rc.minX), wz(rc.minZ), Math.max(2, (rc.maxX - rc.minX) * MS), Math.max(2, (rc.maxZ - rc.minZ) * MS));
+        const r = recs[id], rc = L.rectOf(r), vis = progress.isVisited(id), soon = r.status === 'soon', col = soon ? '#5b5b6b' : L.CATEGORIES[r.type].color;
+        mx.globalAlpha = soon ? 0.5 : vis ? 1 : 0.38; mx.fillStyle = col; mx.fillRect(wx(rc.minX), wz(rc.minZ), Math.max(2, (rc.maxX - rc.minX) * MS), Math.max(2, (rc.maxZ - rc.minZ) * MS));
         if (vis) { mx.globalAlpha = 0.35; mx.strokeStyle = col; mx.lineWidth = 2; mx.strokeRect(wx(rc.minX) - 1, wz(rc.minZ) - 1, (rc.maxX - rc.minX) * MS + 2, (rc.maxZ - rc.minZ) * MS + 2); }
       }
       mx.globalAlpha = 1;
@@ -472,18 +502,6 @@
     let mdown = false; mc.addEventListener('pointerdown', (e) => { mdown = true; mc.setPointerCapture(e.pointerId); mapJump(e); e.stopPropagation(); });
     mc.addEventListener('pointermove', (e) => { if (mdown) mapJump(e); }); mc.addEventListener('pointerup', () => { mdown = false; }); mc.addEventListener('pointercancel', () => { mdown = false; });
 
-    // ---- photo mode ---------------------------------------------------------------------------------------------------------------------------
-    let photoOn = false, tiltBefore = false, chipTimer = 0;
-    function setPhoto(on) {
-      if (on === photoOn) return; photoOn = on; document.body.classList.toggle('photo', on);
-      if (on) { tiltBefore = actions.getTilt(); actions.setTilt(true); $('photo-text').textContent = cfg.copy.photoHint; $('photo-chip').hidden = false; $('photo-chip').classList.add('show'); quests.photo(); poke(); closeAll(); }
-      else { actions.setTilt(tiltBefore); $('photo-chip').hidden = true; clearTimeout(chipTimer); drawMap(true); }
-      actions.resize();
-    }
-    function poke() { if (!photoOn) return; $('photo-chip').classList.add('show'); clearTimeout(chipTimer); chipTimer = setTimeout(() => $('photo-chip').classList.remove('show'), 3200); }
-    window.addEventListener('pointermove', poke);
-    $('btn-photo').onclick = () => setPhoto(!photoOn); $('photo-exit').onclick = () => setPhoto(false);
-    $('photo-save').onclick = () => { sound.shutter(); actions.savePhoto(); };
     function closeAll() {
       openPop('sky', false); openPop('quests', false); overlays.setPanel && overlays.setPanel(false); $('help').hidden = true;
       if (window.VillageApp && VillageApp.ui && VillageApp.ui.closeScenario) VillageApp.ui.closeScenario();
@@ -545,12 +563,12 @@
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return; if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'n') openPop('sky'); else if (k === 'j') openPop('quests'); else if (k === 'm') $('btn-sound').click(); else if (k === 'o') setPhoto(!photoOn);
+      if (k === 'n') openPop('sky'); else if (k === 'j') openPop('quests'); else if (k === 'm') $('btn-sound').click();
       else if (k === ' ' && e.target.tagName !== 'BUTTON' && e.target.type !== 'checkbox') { actions.setLife(!life.enabled()); e.preventDefault(); }
-      else if (k === 'escape') { if (photoOn) setPhoto(false); else if ($('scenario') && !$('scenario').hidden && window.VillageApp && VillageApp.ui && VillageApp.ui.closeScenario) VillageApp.ui.closeScenario(); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open') || document.body.classList.contains('activity-open')) closeAll(); }
+      else if (k === 'escape') { if (document.body.classList.contains('tour-open')) return; if ($('scenario') && !$('scenario').hidden && window.VillageApp && VillageApp.ui && VillageApp.ui.closeScenario) VillageApp.ui.closeScenario(); else if (!$('sky').hidden || !$('quests').hidden || document.body.classList.contains('more-open') || document.body.classList.contains('stats-open') || document.body.classList.contains('activity-open')) closeAll(); }
     });
 
-    refreshStats(); renderBanner(); setLifeBtn();
-    return { toast, notify, pulseXP, pulseLevel, flashBadge, placeLane, clearToasts, activityLog: () => activityLog.slice(), setActivityOpen, refreshStats, drawMap, setLifeBtn, setSoundBtn, setPhoto, isPhoto: () => photoOn, renderSky, renderQuests, openPop, closeAll, fmtHour, dismissQuest: () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; } };
+    refreshStats(); renderBanner(); setLifeBtn(); refreshCourse();
+    return { toast, notify, pulseXP, pulseLevel, flashBadge, placeLane, clearToasts, activityLog: () => activityLog.slice(), setActivityOpen, refreshStats, drawMap, setLifeBtn, setSoundBtn, refreshCourse, renderSky, renderQuests, openPop, closeAll, fmtHour, dismissQuest: () => { const st = quests.state(); questDismissed = st.active ? st.active.id : null; $('quest').hidden = true; } };
   };
 })();

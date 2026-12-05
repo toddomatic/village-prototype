@@ -142,18 +142,31 @@
   add('house-o3', 'Orchard Lane House 3', 'residential', 'house', -68, 76, 9, 9, 4.5, 'E', '#efe0b8', '#7a5f4a');
   add('house-o4', 'Orchard Lane House 4', 'residential', 'house', -69, 91, 9, 9, 4.5, 'E', '#d9cfe0', '#6a5b7a');
 
-  const ALL_IDS = B.map((b) => b.id); // every lot, including ones the city hides (the admin needs them)
+  const ALL_IDS = B.map((b) => b.id); // every lot, including ones the city turns into empty lots (the admin needs them)
   const LOTS_BY_ID = {}; B.forEach((b) => { LOTS_BY_ID[b.id] = { id: b.id, name: b.name, type: b.type, style: b.style, x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, facing: b.facing || 'S', sign: b.sign || '' }; });
-  // The editable city (data/city.json) renames, recategorises, re-signs, hides or re-models buildings by id.
-  // Ids that are not in the layout are ignored; layout buildings missing from the city keep their baked-in values.
+  // The editable city (data/city.json) renames, recategorises, re-signs, re-models and sets the status of buildings by id.
+  // status: 'active' (normal) · 'soon' (shown locked, "Coming soon", not counted anywhere) · 'empty' (an empty lot: no building, no label, no picking).
+  // v6 files used hidden:true, which now means an empty lot. Ids that are not in the layout are ignored.
+  const STATUSES = ['active', 'soon', 'empty'];
+  function statusOf(c) { if (!c || typeof c !== 'object') return 'active'; if (STATUSES.includes(c.status)) return c.status; return c.hidden === true ? 'empty' : 'active'; }
+  /** Sign text for a building: its name (upper-cased, 40 characters) unless "Sign matches business name" is switched off. */
+  function signFor(c, name, fallback) {
+    if (c && c.signMatchesName === false) return (typeof c.sign === 'string' && c.sign.trim() ? c.sign.trim() : fallback || name).slice(0, 40).toUpperCase();
+    if (c && c.signMatchesName === true) return String(name || '').trim().slice(0, 40).toUpperCase();
+    return (c && typeof c.sign === 'string' && c.sign.trim() ? c.sign.trim() : fallback || name).slice(0, 40).toUpperCase(); // older files: keep their sign
+  }
   const CITY = V.CITY || V.CITY_DEFAULT || {};
   const CB = CITY.buildings || {};
+  const EMPTY_LOTS = [];
   for (let i = B.length - 1; i >= 0; i--) {
-    const b = B[i], c = CB[b.id]; if (!c || typeof c !== 'object') continue;
-    if (c.hidden === true) { B.splice(i, 1); continue; }
+    const b = B[i], c = CB[b.id]; b.status = 'active';
+    if (!c || typeof c !== 'object') continue;
+    const st = statusOf(c);
+    if (st === 'empty') { EMPTY_LOTS.unshift(Object.assign({}, b, { status: 'empty' })); B.splice(i, 1); continue; }
+    b.status = st;
     if (typeof c.name === 'string' && c.name.trim()) b.name = c.name.trim().slice(0, 80);
     if (typeof c.category === 'string' && CATEGORIES[c.category]) b.type = c.category;
-    if (typeof c.sign === 'string' && c.sign.trim()) b.sign = c.sign.trim().slice(0, 40).toUpperCase();
+    b.sign = signFor(c, b.name, b.sign);
     if (typeof c.description === 'string') b.description = c.description.slice(0, 600);
     if (c.stats && typeof c.stats === 'object') b.statOverrides = c.stats;
     if (c.model && typeof c.model === 'object' && typeof c.model.url === 'string' && c.model.url) b.model = { url: c.model.url + (c.model.v && !/^blob:/.test(c.model.url) ? '?v=' + encodeURIComponent(c.model.v) : ''), tris: c.model.tris || 0 };
@@ -227,7 +240,7 @@
   function inRect(x, z, r, m) { m = m || 0; return x > r.minX - m && x < r.maxX + m && z > r.minZ - m && z < r.maxZ + m; }
 
   V.layout = {
-    CATEGORIES, SCENARIOS, BOUNDS, SLAB, ROADS, LOTS, BUILDINGS, ALL_IDS, LOTS_BY_ID,
+    CATEGORIES, SCENARIOS, BOUNDS, SLAB, ROADS, LOTS, BUILDINGS, ALL_IDS, LOTS_BY_ID, EMPTY_LOTS, STATUSES, statusOf, signFor,
     rectOf, samplePolyline, roadClearance, rectClearance, inRect, distPointSeg,
     lotRect(l) { return { minX: l.x - l.w / 2, maxX: l.x + l.w / 2, minZ: l.z - l.d / 2, maxZ: l.z + l.d / 2 }; },
   };

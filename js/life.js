@@ -16,7 +16,7 @@
     const rand = V.rng ? V.rng(4242) : Math.random;
     const data = D().simulate();
     const uTime = { value: 0 };
-    let enabled = true, fast = false, tAcc = 0, lastNow = 0;
+    let enabled = true, tAcc = 0, lastNow = 0;
 
     // ---- road sampling ---------------------------------------------------------------------------------------------
     const roads = data.roads.map((r) => ({ r, len: r.s[r.s.length - 1], mean: r.load.reduce((a, b) => a + b, 0) / r.load.length }));
@@ -134,7 +134,7 @@
     const laneOff = (rd) => rd.r.width * (rd.r.ring ? 0.2 : 0.23), walkOff = (rd) => rd.r.width / 2 + 0.95;
     let carFrac = 1, walkFrac = 1, lastActive = 0;
     function place(dt, now) {
-      const st = env.state(), act = env.activity() * (fast ? cfg.life.fastModeShare + 0.2 : 1), wk = env.walkers() * (fast ? cfg.life.fastModeShare : 1);
+      const st = env.state(), act = env.activity(), wk = env.walkers();
       const nC = Math.round(ncarMax * clamp(act, 0, 1)), nW = Math.round(NWALK * clamp(wk, 0, 1));
       let ci = 0;
       for (let i = 0; i < cars.length; i++) {
@@ -173,7 +173,6 @@
       wU.uCenter.value.set(rig.s.x, rig.s.z); wU.uSpan.value = span;
       rain.visible = st.rain > 0.02; snow.visible = st.snowfall > 0.02;
       rainMat.uniforms.uLevel.value = st.rain; snowMat.uniforms.uLevel.value = st.snowfall;
-      spark.visible = !fast;
       place(dt, now);
       return enabled;
     }
@@ -181,7 +180,7 @@
     return {
       root, tick,
       setEnabled(on) { enabled = !!on; lastNow = 0; wake(); },
-      enabled: () => enabled, setFast(f) { fast = !!f; wake(); },
+      enabled: () => enabled,
       setPixelRatio(r) { pxU.value = r; }, time: () => tAcc,
       counts: () => ({ cars: cars.length, walkers: walkers.length, lamps: lamps.length }),
     };
