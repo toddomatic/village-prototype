@@ -36,7 +36,8 @@
 
     // ---- quests -------------------------------------------------------------------------------------------------------
     // type: visit (building id) · visitCategory (count of a category) · visitCount (any n buildings) · layer (layer id turned on) ·
-    //       hotspot (clicked a hot spot in the Traffic legend) · night (viewed after dark) · weather (a weather kind) · photo (used photo mode)
+    //       hotspot (clicked a hot spot in the Traffic legend) · night (viewed after dark) · weather (a weather kind)
+    // Quests only count Active buildings: a "visit" quest whose building is Coming soon or an empty lot is skipped.
     quests: [
       { id: 'bank', title: 'Find the bank', type: 'visit', target: 'credit-union', xp: 150,
         intro: 'Somebody needs to deposit a cheque before closing. Can you find the credit union?', done: 'Cheque deposited. The teller says thanks!' },
@@ -52,8 +53,8 @@
         intro: 'Bring in some weather. Open the Sky panel and pick rain.', done: 'Umbrellas out, everybody.' },
       { id: 'care', title: 'Care and community', type: 'visitCategory', category: 'medical', count: 3, xp: 200,
         intro: 'Three medical stops keep this town healthy. Can you find them all?', done: 'Healthy town, happy town.' },
-      { id: 'snapshot', title: 'Say cheese', type: 'photo', xp: 100,
-        intro: 'Frame a lovely shot in Photo mode (press O).', done: 'Frame it, hang it, show everyone.' },
+      { id: 'mood', title: 'Take the town’s temperature', type: 'layer', layer: 'happiness', xp: 100,
+        intro: 'How is everyone feeling? Turn on the Happiness layer (press 6) and have a look around.', done: 'Mostly sunny moods. Lovely.' },
     ],
 
     // ---- sky & weather ------------------------------------------------------------------------------------------------
@@ -65,7 +66,19 @@
     },
 
     // ---- living town ---------------------------------------------------------------------------------------------------
-    life: { cars: 46, walkers: 54, fastModeShare: 0.4, nightTrafficShare: 0.18, nightWalkerShare: 0.06 },
+    life: { cars: 46, walkers: 54, nightTrafficShare: 0.18, nightWalkerShare: 0.06 },
+
+    // ---- stats bar labels (rename them to suit the training topic, e.g. "Customers" instead of "Population") ------------------
+    labels: { population: 'Population', happiness: 'Happiness', budget: 'Budget' },
+
+    // ---- the course (SCORM): the whole town is ONE course, every Active building is a module -----------------------------------
+    // required: module ids that count toward completion (null = every Active building) · rule: 'all' | 'count' (count of required)
+    // masteryScore: 0–100 or null (no pass/fail, just complete) · freeRoam: false turns on the learning path (order / prereqs)
+    // order: the suggested path; with freeRoam off each module waits for the one before it, unless prereqs[id] says otherwise.
+    course: { title: '', scormVersion: '1.2', required: null, rule: 'all', count: 3, masteryScore: null, freeRoam: true, order: [], prereqs: {}, storageKey: 'village.course.v1' },
+
+    // ---- anonymous usage numbers (only when hosted on your own server with api/events.php) -------------------------------------
+    analytics: { enabled: false, includeLearnerId: false, endpoint: '' },
 
 
     // ---- training scenarios ------------------------------------------------------------------------------------------
@@ -104,11 +117,17 @@
       greeting: { night: 'Quiet night in town', dawn: 'Early start in town', morning: 'Good morning, {town}', afternoon: 'Good afternoon, {town}', evening: 'Good evening, {town}' },
       visit: ['Nice find.', 'Door is open.', 'Good to see you.', 'Say hello.', 'Pop in.'],
       allVisited: 'You have been everywhere. {town} officially knows your name.',
-      photoHint: 'Photo mode · Esc to exit',
+      locked: 'Coming soon',
+      soonCard: 'This spot isn’t open for training just yet. Have a wander and check back soon.',
+      lockedCard: 'Finish {need} first and this one opens up.',
+      moduleDone: ['Lovely work.', 'Nailed it.', 'That’s one more under your belt.', 'Nicely done.'],
+      courseDone: 'That’s the whole course. {town} is proud of you!',
+      courseProgress: '{done} of {total} modules complete',
       soundHint: 'Click anywhere to wake up the town’s sound',
     },
   };
 
+  const QUEST_TYPES = ['visit', 'visitCount', 'visitCategory', 'layer', 'hotspot', 'night', 'weather'];
   // ---- the editable city (data/city.json, api/city.php or the embedded js/city-default.js) overrides the defaults above --------
   // Only plain data is taken from it; anything missing keeps the default. Geometry stays in layout.js (keyed by building id).
   function applyCity(city) {
@@ -122,7 +141,22 @@
     const pr = city.progress || {};
     config.progress.xpPerBuilding = num(pr.xpPerBuilding, config.progress.xpPerBuilding);
     if (Array.isArray(pr.levels) && pr.levels.length) config.progress.levels = pr.levels.filter((l) => l && typeof l.title === 'string').map((l) => ({ xp: num(+l.xp, 0), title: l.title })).sort((a, b) => a.xp - b.xp);
-    if (Array.isArray(city.quests)) config.quests = city.quests.filter((q) => q && q.id && q.title && q.type).map((q) => Object.assign({}, q));
+    if (Array.isArray(city.quests)) config.quests = city.quests.filter((q) => q && q.id && q.title && QUEST_TYPES.includes(q.type)).map((q) => Object.assign({}, q));
+    const lb = city.labels || {};
+    for (const k of Object.keys(config.labels)) if (typeof lb[k] === 'string' && lb[k].trim()) config.labels[k] = lb[k].trim().slice(0, 24);
+    const co = city.course || {}, idList = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && /^[a-z0-9-]{1,64}$/.test(x)) : null);
+    if (typeof co.title === 'string') config.course.title = co.title.slice(0, 120);
+    if (co.scormVersion === '2004' || co.scormVersion === '1.2') config.course.scormVersion = co.scormVersion;
+    if (co.required === null || Array.isArray(co.required)) config.course.required = idList(co.required);
+    if (co.rule === 'all' || co.rule === 'count') config.course.rule = co.rule;
+    config.course.count = Math.max(1, Math.round(num(co.count, config.course.count)));
+    config.course.masteryScore = typeof co.masteryScore === 'number' && isFinite(co.masteryScore) ? Math.max(0, Math.min(100, co.masteryScore)) : null;
+    if (typeof co.freeRoam === 'boolean') config.course.freeRoam = co.freeRoam;
+    if (Array.isArray(co.order)) config.course.order = idList(co.order);
+    if (co.prereqs && typeof co.prereqs === 'object' && !Array.isArray(co.prereqs)) { config.course.prereqs = {}; for (const [k, v] of Object.entries(co.prereqs)) { const l = idList(v); if (l) config.course.prereqs[k] = l; } }
+    const an = city.analytics || {};
+    config.analytics.enabled = an.enabled === true; config.analytics.includeLearnerId = an.includeLearnerId === true;
+    if (typeof an.endpoint === 'string' && /^(https:\/\/|\.{0,2}\/|api\/)/.test(an.endpoint)) config.analytics.endpoint = an.endpoint.slice(0, 300);
     const sc = city.scenarios || {};
     if (sc.open === 'tab' || sc.open === 'iframe') config.scenarios.open = sc.open;
     if (sc.byCategory) for (const k of Object.keys(sc.byCategory)) config.scenarios.byCategory[k] = Object.assign({}, config.scenarios.byCategory[k], sc.byCategory[k]);
@@ -141,8 +175,9 @@
     }
   }
   applyCity(V.CITY || V.CITY_DEFAULT);
+  if (!config.course.title) config.course.title = 'Welcome to ' + config.town.name;
   fillTown(config.copy);
-  if (V.EMBED) config.progress.storageKey += '.admin-preview'; // the admin preview never touches the visitor's own progress
+  if (V.EMBED) { config.progress.storageKey += '.admin-preview'; config.course.storageKey += '.admin-preview'; } // the admin preview never touches the visitor's own progress
 
   function asScenario(raw) {
     if (!raw) return {};
@@ -174,7 +209,7 @@
   }
 
   V.townConfig = {
-    data: config,
+    data: config, QUEST_TYPES,
     scenarioFor,
     /** Shallow-merge overrides per top-level key (call before the app boots). scenarios.byCategory / byBuilding are merged in. */
     set(over) {
