@@ -6,16 +6,18 @@
 <meta name="theme-color" content="#070709">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="village-version" content="6">
+<meta name="village-version" content="7">
 <title>Village Blockout — miniature town prototype</title>
-<script>window.VILLAGE_VERSION = "6";
+<script>window.VILLAGE_VERSION = "7";
   // ?admin only redirects to the admin dashboard (which has its own sign-in). Nothing on this page can edit the town.
-  if (/[?&]admin(=|&|$)/.test(location.search)) location.replace("admin/");</script>
-<link rel="stylesheet" href="styles.css?v=6">
+  // A SCORM export sets <meta name="village-package" content="scorm12|scorm2004">: no admin, no api/ calls inside an LMS.
+  window.VILLAGE_PACKAGE = (document.querySelector('meta[name="village-package"]') || {}).content || "";
+  if (!window.VILLAGE_PACKAGE && /[?&]admin(=|&|$)/.test(location.search)) location.replace("admin/");</script>
+<link rel="stylesheet" href="styles.css?v=7">
 <!-- three.js comes from a CDN via an import map. Local scripts are plain <script> files (not ES modules)
      because Chrome blocks module imports from file:// — this keeps "double-click index.html" working. -->
 <!-- the city as last published, embedded so file:// works; replaced at startup by api/city.php or data/city.json when served -->
-<script src="js/city-default.js?v=6"></script>
+<script src="js/city-default.js?v=7"></script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -24,6 +26,7 @@
 </script>
 </head>
 <body>
+<a href="#a11y" id="skip-list" class="skip">Skip to a plain list of the buildings</a>
 <canvas id="view" aria-label="3D miniature town"></canvas>
 <div id="vignette"></div>
 <div id="labels"></div>
@@ -44,8 +47,7 @@
     <button id="btn-orbit" class="tog" title="Orbit lock — two-finger twist will not rotate (K)" aria-pressed="false">Orbit lock</button>
     <button id="btn-layers" class="tog" title="Data layers (G, or keys 1–8)" aria-pressed="false">Layers<em hidden></em></button>
     <button id="btn-labels" class="tog" title="Name labels (L)">Labels</button>
-    <button id="btn-tilt" class="tog" title="Tilt-shift blur (T)">Tilt-shift</button>
-    <button id="btn-fast" class="tog" title="Fast mode: lower resolution for slower GPUs (P)">Fast</button>
+    <button id="btn-list" class="tog" title="Plain list of every building, for keyboards and screen readers (B)" aria-pressed="false" aria-controls="a11y">List view</button>
     <button id="btn-help" class="icon" title="Controls &amp; help" aria-label="Controls &amp; help"><span class="ico" aria-hidden="true">?</span><span class="btn-lbl">Controls &amp; help</span></button>
   </div>
   <button id="btn-more" class="icon" title="More controls" aria-label="More controls" aria-expanded="false">⋯</button>
@@ -64,16 +66,19 @@
   <div class="sheet-handle" aria-hidden="true"></div>
   <button id="info-close" class="x" aria-label="Close">×</button>
   <div class="cat"><i></i><span id="info-cat"></span></div>
-  <h2 id="info-name"></h2>
+  <h2 id="info-name" tabindex="-1"></h2>
   <div id="info-badge" class="badge" hidden></div>
+  <div id="info-course" class="course-line" hidden><span id="info-course-text"></span></div>
   <div id="info-meta" class="meta"></div>
   <p id="info-desc" class="desc" hidden></p>
   <h3>Town data <small>simulated</small></h3>
   <div id="info-stats" class="stats"></div>
-  <h3>Training scenario</h3>
+  <h3 id="info-sc-head">Training scenario</h3>
   <p id="info-scenario"></p>
+  <p id="info-note" class="info-note" hidden></p>
   <div class="info-actions">
     <button id="info-train" class="glow" type="button">Start training</button>
+    <button id="info-done" class="ghost done-btn" type="button" hidden title="This module is a placeholder for now, so you can tick it off yourself">Mark complete</button>
     <button id="info-focus" class="ghost" type="button">Re-focus camera</button>
   </div>
 </section>
@@ -88,13 +93,14 @@
     <div id="scenario-soon" class="scenario-soon">
       <strong>Coming soon</strong>
       <p>This practice session isn’t ready to play yet. Here’s a preview of the conversation you’ll step into when it is.</p>
+      <button id="scenario-done" class="ghost done-btn" type="button" hidden>Mark complete</button>
     </div>
     <div id="scenario-opened" class="scenario-soon" hidden>
       <strong>Opened in a new tab</strong>
       <p>The practice session is running in another window. You can come back here whenever you’re done.</p>
     </div>
     <div id="scenario-frame-wrap" hidden>
-      <iframe id="scenario-frame" title="Training scenario" sandbox="allow-scripts allow-forms allow-popups"></iframe>
+      <iframe id="scenario-frame" title="Training scenario" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen; autoplay"></iframe>
     </div>
     <button id="scenario-back" class="glow" type="button">Back to town</button>
   </div>
@@ -103,13 +109,14 @@
 <aside id="layers" hidden aria-label="Data layers"></aside>
 <div id="legend" hidden aria-label="Layer legend"></div>
 
-<button id="stats-pill" type="button" title="Town statistics — tap to expand" aria-expanded="false"><b id="pill-pop">–</b><span>pop</span><b id="pill-happy">–</b><span>happy</span><b id="pill-clock">–</b><b id="pill-xp">–</b></button>
+<button id="stats-pill" type="button" title="Town statistics — tap to expand" aria-expanded="false" aria-label="Town statistics"><b id="pill-pop">–</b><span id="pill-lbl-pop">pop</span><b id="pill-happy">–</b><span id="pill-lbl-happy">happy</span><b id="pill-clock">–</b><b id="pill-xp">–</b></button>
 <div id="statsbar" aria-label="Town statistics">
-  <div class="stat" id="st-pop" title="Residents, from the same simulated data as the layers"><span>Population</span><b>–</b></div>
-  <div class="stat" id="st-happy" title="Average happiness, weighted by residents"><span>Happiness</span><b>–</b><i class="bar"><u></u></i></div>
-  <div class="stat" id="st-budget" title="Town purse and monthly balance"><span>Budget</span><b>–</b><em></em></div>
+  <div class="stat" id="st-pop" title="Residents, from the same simulated data as the layers"><span id="lbl-pop">Population</span><b>–</b></div>
+  <div class="stat" id="st-happy" title="Average happiness, weighted by residents"><span id="lbl-happy">Happiness</span><b>–</b><i class="bar"><u></u></i></div>
+  <div class="stat" id="st-budget" title="Town purse and monthly balance"><span id="lbl-budget">Budget</span><b>–</b><em></em></div>
   <button class="stat" id="st-time" title="Sky &amp; weather"><span id="st-date">–</span><b id="st-clock">–</b></button>
   <button class="stat" id="st-xp" title="Exploration progress"><span id="st-level">Newcomer</span><b id="st-explored">0 / 0</b><i class="bar"><u></u></i></button>
+  <button class="stat course" id="st-course" title="Course progress" hidden><span>Course</span><b id="st-modules">0 / 0</b><i class="bar"><u></u></i></button>
 </div>
 
 <div id="quest" hidden>
@@ -128,7 +135,6 @@
   <button id="btn-sky" title="Sky &amp; weather (N)"><i>◐</i><span>Sky</span></button>
   <button id="btn-life" class="on" title="Pause or resume the living town (Space)"><i>❚❚</i><span>Life</span></button>
   <button id="btn-sound" title="Sound (M)"><i>♪</i><span>Sound</span></button>
-  <button id="btn-photo" title="Photo mode (O)"><i>◉</i><span>Photo</span></button>
 </nav>
 
 <aside id="sky" class="pop" hidden aria-label="Sky and weather"></aside>
@@ -145,7 +151,6 @@
 </div>
 <div id="hint" hidden></div>
 <div id="toasts" aria-live="polite" role="status"></div>
-<div id="photo-chip" hidden><span id="photo-text"></span><button id="photo-save" class="glow small">Save PNG</button><button id="photo-exit" class="ghost">Exit</button></div>
 
 <div id="scrim" hidden></div>
 <div id="tip" hidden></div>
@@ -167,12 +172,13 @@
     <dt>F</dt><dd>Re-focus the selected building</dd>
     <dt>Start training</dt><dd>Open a practice preview from a building’s card</dd>
     <dt>R</dt><dd>Reset view</dd>
-    <dt>L / T</dt><dd>Name labels / Tilt-shift</dd>
-    <dt>P</dt><dd>Fast mode (lower resolution)</dd>
+    <dt>L</dt><dd>Name labels</dd>
+    <dt>B</dt><dd>Plain list of every building (keyboard and screen-reader friendly)</dd>
     <dt>Arrows · WASD</dt><dd>Nudge the camera</dd>
     <dt>N · Space</dt><dd>Sky &amp; weather panel · pause / resume the living town</dd>
-    <dt>J · M · O</dt><dd>Quests &amp; progress · sound on/off · photo mode</dd>
-    <dt>Esc</dt><dd>Close panel / deselect / leave photo mode</dd>
+    <dt>J · M</dt><dd>Quests &amp; progress · sound on/off</dd>
+    <dt>Tab</dt><dd>Move between buttons; Enter or Space presses them</dd>
+    <dt>Esc</dt><dd>Close a panel or deselect</dd>
   </dl>
   <dl class="help-touch">
     <dt>Drag</dt><dd>Pan the map with one finger</dd>
@@ -180,13 +186,39 @@
     <dt>Double-tap</dt><dd>Zoom in</dd>
     <dt>Two-finger twist</dt><dd>Orbit in isometric view, only after a clear ~15° turn. Turn on Orbit lock to disable</dd>
     <dt>Tap a building</dt><dd>Open its card and fly the camera there. Start training opens a practice preview</dd>
-    <dt>⋯ menu</dt><dd>Rotate, reset the view, layers, labels and more</dd>
+    <dt>⋯ menu</dt><dd>Rotate, reset the view, layers, labels, list view and more</dd>
     <dt>☰ list</dt><dd>Search and jump to a business</dd>
     <dt>Stats pill</dt><dd>Town numbers; tap for recent activity</dd>
-    <dt>Dock</dt><dd>Quests, sky &amp; weather, living town, sound, photo</dd>
+    <dt>Dock</dt><dd>Quests, sky &amp; weather, living town, sound</dd>
     <dt>Swipe down or ×</dt><dd>Close a sheet</dd>
   </dl>
+  <div class="help-extra">
+    <div class="help-row"><span id="motion-lbl">Motion</span>
+      <div class="seg" role="radiogroup" aria-labelledby="motion-lbl" id="motion-seg">
+        <button type="button" role="radio" data-motion="auto" aria-checked="true" title="Follow your device’s reduce-motion setting">Auto</button>
+        <button type="button" role="radio" data-motion="calm" aria-checked="false" title="Still traffic and weather, no camera fly-ins, gentler animation">Calm</button>
+        <button type="button" role="radio" data-motion="full" aria-checked="false" title="Everything moving">Full</button>
+      </div>
+    </div>
+    <p class="help-note" id="motion-note"></p>
+    <div class="help-row"><button type="button" id="btn-tour" class="ghost">Replay the tour</button><button type="button" id="btn-list2" class="ghost">Plain list view</button></div>
+  </div>
 </div>
+
+<section id="a11y" hidden role="dialog" aria-modal="false" aria-labelledby="a11y-title" tabindex="-1">
+  <div class="sheet-handle" aria-hidden="true"></div>
+  <button id="a11y-close" class="x" type="button" aria-label="Close the list view">×</button>
+  <h2 id="a11y-title">Every building</h2>
+  <p id="a11y-sub" class="a11y-sub"></p>
+  <div id="a11y-body"></div>
+</section>
+
+<section id="tour" hidden role="dialog" aria-modal="false" aria-labelledby="tour-title" aria-describedby="tour-text">
+  <div class="tour-top"><span id="tour-step"></span><span class="tour-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+  <h2 id="tour-title"></h2>
+  <p id="tour-text"></p>
+  <div class="tour-actions"><button type="button" id="tour-skip" class="ghost">Skip tour</button><span class="grow"></span><button type="button" id="tour-back" class="ghost">Back</button><button type="button" id="tour-next" class="glow">Next</button></div>
+</section>
 
 <div id="loading"><div class="spin"></div><span id="loading-text">Building the village…</span></div>
 
@@ -221,15 +253,17 @@
         V.CITY_SOURCE = src; return j;
       } catch (e) { return null; } finally { clearTimeout(t); }
     };
+    if (window.VILLAGE_PACKAGE) return await get('data/city.json', 'json'); // inside an LMS: the packaged city only
     return (await get('api/city.php', 'api')) || (await get('data/city.json', 'json'));
   }
   try {
     const THREE = await import('three');
-    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
-    window.THREE = THREE; window.GLTFExporter = GLTFExporter;
+    window.THREE = THREE;
     const V = (window.Village = window.Village || {});
     const city = await loadCity(V);
+    if (V.EMBED) { const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js'); window.GLTFExporter = GLTFExporter; } // .glb downloads are admin-only
     V.CITY = city || V.CITY_DEFAULT; V.CITY_SOURCE = V.CITY_SOURCE || (city ? 'json' : 'embedded');
+    if (typeof window.__villageCityPatch === 'function') V.CITY = window.__villageCityPatch(JSON.parse(JSON.stringify(V.CITY))) || V.CITY; // test hook (tools/verify.mjs)
     const hasModels = V.EMBED || Object.values((V.CITY && V.CITY.buildings) || {}).some((b) => b && b.model && b.model.url);
     if (hasModels) { const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'); window.GLTFLoader = GLTFLoader; }
   } catch (err) {
@@ -240,10 +274,10 @@
   }
     // Stop iOS Safari from hijacking pinches as page-zoom; canvas/sheets handle their own gestures.
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
-  const files = ['town-config', 'layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'overlays', 'environment', 'life', 'progress', 'quests', 'audio', 'post', 'camera', 'exporter', 'ui', 'hud', 'main'];
+  const files = ['town-config', 'layout', 'util', 'textures', 'buildings', 'world', 'scatter', 'optimize', 'overlay-data', 'overlays', 'environment', 'life', 'progress', 'quests', 'scorm', 'course', 'analytics', 'audio', 'camera', 'exporter', 'ui', 'hud', 'tour', 'main'];
   for (const f of files) {
     await new Promise((resolve, reject) => {
-      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '6'); s.async = false;
+      const s = document.createElement('script'); s.src = 'js/' + f + '.js?v=' + (window.VILLAGE_VERSION || '7'); s.async = false;
       s.onload = resolve; s.onerror = () => reject(new Error('Failed to load js/' + f + '.js'));
       document.head.appendChild(s);
     }).catch((err) => { text.textContent = String(err.message); throw err; });

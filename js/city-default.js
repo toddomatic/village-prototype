@@ -2,12 +2,17 @@
  * Embedded so a double-clicked index.html (file://) still has the latest city when fetch is unavailable. */
 window.Village = window.Village || {};
 window.Village.CITY_DEFAULT = {
- "schema": 1,
+ "schema": 2,
  "rev": "baked",
  "updatedAt": null,
  "town": {
   "name": "Maplewood",
   "tagline": "a small town with a lot going on"
+ },
+ "labels": {
+  "population": "Population",
+  "happiness": "Happiness",
+  "budget": "Budget"
  },
  "economy": {
   "startingBalance": 12000,
@@ -118,12 +123,13 @@ window.Village.CITY_DEFAULT = {
    "done": "Healthy town, happy town."
   },
   {
-   "id": "snapshot",
-   "title": "Say cheese",
-   "type": "photo",
+   "id": "mood",
+   "title": "Take the town’s temperature",
+   "type": "layer",
+   "layer": "happiness",
    "xp": 100,
-   "intro": "Frame a lovely shot in Photo mode (press O).",
-   "done": "Frame it, hang it, show everyone."
+   "intro": "How is everyone feeling? Turn on the Happiness layer (press 6) and have a look around.",
+   "done": "Mostly sunny moods. Lovely."
   }
  ],
  "scenarios": {
@@ -170,13 +176,41 @@ window.Village.CITY_DEFAULT = {
    }
   }
  },
+ "course": {
+  "title": "Welcome to Maplewood",
+  "scormVersion": "1.2",
+  "required": [
+   "cityhall",
+   "credit-union",
+   "pizza",
+   "clinic",
+   "hotel"
+  ],
+  "rule": "all",
+  "count": 3,
+  "masteryScore": null,
+  "freeRoam": true,
+  "order": [
+   "cityhall",
+   "credit-union",
+   "pizza",
+   "clinic",
+   "hotel"
+  ],
+  "prereqs": {}
+ },
+ "analytics": {
+  "enabled": false,
+  "includeLearnerId": false
+ },
  "buildings": {
   "hospital": {
    "name": "Riverside General Hospital",
    "category": "medical",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "RIVERSIDE GENERAL",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -184,9 +218,10 @@ window.Village.CITY_DEFAULT = {
   "clinic": {
    "name": "Family Medical Clinic",
    "category": "medical",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "FAMILY MEDICAL CLINIC",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -194,9 +229,10 @@ window.Village.CITY_DEFAULT = {
   "pizza": {
    "name": "Slice House Pizza",
    "category": "food",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "SLICE HOUSE PIZZA",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -204,9 +240,10 @@ window.Village.CITY_DEFAULT = {
   "gas": {
    "name": "Main St Fuel",
    "category": "auto",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "MAIN ST FUEL",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -214,9 +251,10 @@ window.Village.CITY_DEFAULT = {
   "garage": {
    "name": "Main St Garage",
    "category": "auto",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "MAIN ST GARAGE",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -224,9 +262,10 @@ window.Village.CITY_DEFAULT = {
   "construction": {
    "name": "Maple Commons Construction Site",
    "category": "construction",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "FUTURE DEVELOPMENT",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -234,9 +273,10 @@ window.Village.CITY_DEFAULT = {
   "cityhall": {
    "name": "City Hall",
    "category": "civic",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "CITY HALL",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -244,9 +284,10 @@ window.Village.CITY_DEFAULT = {
   "dental": {
    "name": "Bright Smile Dental",
    "category": "medical",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "BRIGHT SMILE DENTAL",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -254,9 +295,10 @@ window.Village.CITY_DEFAULT = {
   "credit-union": {
    "name": "Community Credit Union",
    "category": "finance",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "COMMUNITY CREDIT UNION",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -264,9 +306,10 @@ window.Village.CITY_DEFAULT = {
   "worship": {
    "name": "Hillside House of Worship",
    "category": "civic",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "HOUSE OF WORSHIP",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {
     "text": "Placeholder scenario: a first-time visitor is not sure where to go before a gathering. Practice a warm welcome and clear directions."
@@ -276,9 +319,10 @@ window.Village.CITY_DEFAULT = {
   "bookstore": {
    "name": "Page & Bean Books + Coffee",
    "category": "retail",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "PAGE & BEAN BOOKS + COFFEE",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -286,9 +330,10 @@ window.Village.CITY_DEFAULT = {
   "watertower": {
    "name": "Town Water Tower",
    "category": "utility",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "WATER TOWER",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -296,9 +341,10 @@ window.Village.CITY_DEFAULT = {
   "strip-pharmacy": {
    "name": "Town Square Pharmacy",
    "category": "retail",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "TOWN SQUARE PHARMACY",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -306,9 +352,10 @@ window.Village.CITY_DEFAULT = {
   "strip-barber": {
    "name": "Sharp Cuts Barber",
    "category": "services",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "SHARP CUTS BARBER",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -316,9 +363,10 @@ window.Village.CITY_DEFAULT = {
   "strip-cleaners": {
    "name": "Spin Cycle Dry Cleaners",
    "category": "services",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "SPIN CYCLE DRY CLEANERS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -326,9 +374,10 @@ window.Village.CITY_DEFAULT = {
   "strip-pet": {
    "name": "Pet Pals Supply",
    "category": "retail",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "PET PALS SUPPLY",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -336,9 +385,10 @@ window.Village.CITY_DEFAULT = {
   "strip-wireless": {
    "name": "Signal Wireless",
    "category": "retail",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "SIGNAL WIRELESS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -346,9 +396,10 @@ window.Village.CITY_DEFAULT = {
   "house-w1": {
    "name": "Elm Street House 1",
    "category": "residential",
-   "sign": "",
+   "status": "active",
+   "signMatchesName": true,
+   "sign": "ELM STREET HOUSE 1",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -356,9 +407,10 @@ window.Village.CITY_DEFAULT = {
   "house-w2": {
    "name": "Elm Street House 2",
    "category": "residential",
-   "sign": "",
+   "status": "active",
+   "signMatchesName": true,
+   "sign": "ELM STREET HOUSE 2",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -366,9 +418,10 @@ window.Village.CITY_DEFAULT = {
   "hotel": {
    "name": "Grand Meridian Hotel",
    "category": "hospitality",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "GRAND MERIDIAN",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -376,9 +429,10 @@ window.Village.CITY_DEFAULT = {
   "electronics": {
    "name": "Volt Electronics",
    "category": "retail",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "VOLT ELECTRONICS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -386,9 +440,10 @@ window.Village.CITY_DEFAULT = {
   "convenience": {
    "name": "Quick Stop Convenience",
    "category": "retail",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "QUICK STOP",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -396,9 +451,10 @@ window.Village.CITY_DEFAULT = {
   "gym": {
    "name": "Pulse Fitness Club",
    "category": "fitness",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "PULSE FITNESS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -406,9 +462,10 @@ window.Village.CITY_DEFAULT = {
   "daycare": {
    "name": "Little Steps Day Care",
    "category": "education",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "LITTLE STEPS DAY CARE",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -416,9 +473,10 @@ window.Village.CITY_DEFAULT = {
   "playground": {
    "name": "Sunny Park Playground",
    "category": "education",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "SUNNY PARK",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {
     "text": "Placeholder scenario: a parent reports a small scrape on the playground. Practice calm, honest, reassuring communication."
@@ -428,9 +486,10 @@ window.Village.CITY_DEFAULT = {
   "school": {
    "name": "Lincoln Elementary School",
    "category": "education",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "LINCOLN ELEMENTARY",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -438,9 +497,10 @@ window.Village.CITY_DEFAULT = {
   "sportsbar": {
    "name": "Final Whistle Sports Bar & Grill",
    "category": "food",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "FINAL WHISTLE SPORTS BAR & GRILL",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -448,9 +508,10 @@ window.Village.CITY_DEFAULT = {
   "law": {
    "name": "Hartwell & Associates Law Office",
    "category": "services",
+   "status": "active",
+   "signMatchesName": false,
    "sign": "HARTWELL & ASSOCIATES",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -458,9 +519,10 @@ window.Village.CITY_DEFAULT = {
   "chinese": {
    "name": "Jade Garden Chinese Restaurant",
    "category": "food",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "JADE GARDEN CHINESE RESTAURANT",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -468,9 +530,10 @@ window.Village.CITY_DEFAULT = {
   "apts-orchard": {
    "name": "Orchard View Apartments",
    "category": "residential",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "ORCHARD VIEW APARTMENTS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -478,9 +541,10 @@ window.Village.CITY_DEFAULT = {
   "apts-maple": {
    "name": "Maple Court Apartments",
    "category": "residential",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "MAPLE COURT APARTMENTS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -488,9 +552,10 @@ window.Village.CITY_DEFAULT = {
   "office": {
    "name": "Summit Office Building",
    "category": "services",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "SUMMIT OFFICE BUILDING",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -498,9 +563,10 @@ window.Village.CITY_DEFAULT = {
   "usedcars": {
    "name": "Honest Wheels Used Cars",
    "category": "auto",
+   "status": "active",
+   "signMatchesName": true,
    "sign": "HONEST WHEELS USED CARS",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -508,9 +574,10 @@ window.Village.CITY_DEFAULT = {
   "house-o1": {
    "name": "Orchard Lane House 1",
    "category": "residential",
-   "sign": "",
+   "status": "active",
+   "signMatchesName": true,
+   "sign": "ORCHARD LANE HOUSE 1",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -518,9 +585,10 @@ window.Village.CITY_DEFAULT = {
   "house-o2": {
    "name": "Orchard Lane House 2",
    "category": "residential",
-   "sign": "",
+   "status": "active",
+   "signMatchesName": true,
+   "sign": "ORCHARD LANE HOUSE 2",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -528,9 +596,10 @@ window.Village.CITY_DEFAULT = {
   "house-o3": {
    "name": "Orchard Lane House 3",
    "category": "residential",
-   "sign": "",
+   "status": "active",
+   "signMatchesName": true,
+   "sign": "ORCHARD LANE HOUSE 3",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
@@ -538,9 +607,10 @@ window.Village.CITY_DEFAULT = {
   "house-o4": {
    "name": "Orchard Lane House 4",
    "category": "residential",
-   "sign": "",
+   "status": "active",
+   "signMatchesName": true,
+   "sign": "ORCHARD LANE HOUSE 4",
    "description": "",
-   "hidden": false,
    "stats": {},
    "scenario": {},
    "model": null
